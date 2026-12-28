@@ -1,0 +1,47 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Node.js
+node_modules/
+dist/
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+*.local
+
+# IDE and OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Training outputs and model weights
+runs/
+weights/
+*.pt
+*.onnx
+*.engine
+*.tflite
+
+# Datasets and private media (do not publish sensitive data)
+data/
+datasets/
+uploads/
+recordings/
+*.mp4
+*.avi
+*.mov
+
+# Logs and temporary files
+logs/
+*.log
+tmp/
+temp/
