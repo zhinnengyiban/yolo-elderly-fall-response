@@ -1,24 +1,65 @@
 # 基于 YOLO 的居家老人跌倒检测与呼救响应系统
 
-毕业设计项目，计划实现居家场景下的人员检测、跌倒事件确认、呼救通知和事件记录管理。
+毕业设计项目，实现居家场景下的人体姿态检测、跌倒事件判定、语音确认、分级告警与处置工单闭环。
 
-## 计划功能
+## 核心思路
 
-- 摄像头实时视频流与视频文件检测
-- 基于 YOLO 的人员及跌倒目标检测
-- 多帧时序确认，降低弯腰、坐下等动作造成的误报
-- 本地声音提醒、报警倒计时与误报取消
-- 紧急联系人通知、事件处理及历史记录查询
-- 用户、老人和紧急联系人信息管理
+姿态模型只负责检测人体框和关键点，**跌倒由连续多帧的规则判定**，不把“跌倒”当作单帧类别。这样能区分跌倒与弯腰、下蹲、坐下、躺床等相似动作。
+
+```text
+视频文件/摄像头 → YOLO-Pose 姿态检测 → 多帧跌倒判定
+→ 语音确认 → 分级告警 → 处置工单 → 回放复核与统计
+```
+
+## 项目文档
+
+| 文档 | 内容 |
+|---|---|
+| [需求分析与项目范围](docs/requirements-analysis.md) | 用户、场景、功能范围、业务流程、验收标准 |
+| [系统架构与模块接口设计](docs/system-design.md) | 技术选型、模块划分、状态机、REST 接口 |
+| [数据库设计](docs/database-design.md) | 14 张表、关系、约束与统计口径 |
+| [数据集方案与标注规范](docs/dataset-plan.md) | 数据来源、COCO-17 标注规则、划分与质检 |
+
+## 目录结构
+
+```text
+backend/      FastAPI 业务后端与检测模块（待实现）
+frontend/     Vue 3 前端（待实现）
+configs/      配置模板
+scripts/      数据集校验与划分脚本
+docs/         设计文档
+datasets/     原始数据与训练数据（不提交仓库）
+```
+
+## 脚本
+
+```bash
+# 校验 YOLO-Pose 数据集
+python scripts/check_dataset.py pose ../datasets/pose
+
+# 校验事件清单
+python scripts/check_dataset.py events ../datasets/events/manifest.csv \
+    --clips-dir ../datasets/events/clips
+
+# 按 subject+scene 分组划分，防止数据泄漏
+python scripts/split_dataset.py ../datasets/events/manifest.csv \
+    --out-dir ../datasets/splits --seed 42
+```
+
+脚本只依赖 Python 标准库，无需安装 ultralytics 或 opencv。
 
 ## 技术路线
 
-- 检测框架：YOLO
+- 检测框架：YOLO-Pose（Ultralytics）
 - 视频处理：OpenCV
-- 后端：Python / FastAPI
-- 前端：Vue 3
-- 数据库：MySQL 或 SQLite
+- 后端：Python 3.11+ / FastAPI / SQLAlchemy
+- 前端：Vue 3 + TypeScript
+- 数据库：SQLite（第一版），保留迁移 MySQL 的可能
 
 ## 隐私与安全
 
-本项目面向毕业设计与科研原型，不替代专业医疗或紧急救援服务。公开展示时不得上传真实老人隐私视频、个人联系方式、账号密码、访问令牌或其他敏感数据。
+本项目面向毕业设计与科研原型，不替代专业医疗或紧急救援服务。
+
+- 自采视频须取得被拍摄者同意，真实老人画面不得上传公开仓库；
+- 公开展示时不得上传隐私视频、个人联系方式、账号密码或访问令牌；
+- `datasets/`、`data/`、`*.mp4` 已被 `.gitignore` 排除。

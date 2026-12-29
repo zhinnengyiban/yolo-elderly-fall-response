@@ -1,0 +1,23 @@
+# YOLO-Pose 数据配置模板
+# 用法：复制到 datasets/pose/data.yaml 后按实际路径修改。
+# 注意：datasets/ 已在 .gitignore 中，真实数据配置不要提交仓库。
+
+# 数据集根目录，相对本文件位置或使用绝对路径
+path: .
+train: images/train
+val: images/val
+test: images/test
+
+# 单类别：只检测人，跌倒由多帧规则判定，不在此处作为类别
+names:
+  0: person
+
+# 17 个 COCO 关键点，每个点带 (x, y, visibility)
+kpt_shape: [17, 3]
+
+# 左右对称关键点交换顺序，用于水平翻转增强
+# 0 nose, 1 left_eye, 2 right_eye, 3 left_ear, 4 right_ear,
+# 5 left_shoulder, 6 right_shoulder, 7 left_elbow, 8 right_elbow,
+# 9 left_wrist, 10 right_wrist, 11 left_hip, 12 right_hip,
+# 13 left_knee, 14 right_knee, 15 left_ankle, 16 right_ankle
+flip_idx: [0, 2, 1, 4, 3, 6, 5, 8, 7, 10, 9, 12, 11, 14, 13, 16, 15]
