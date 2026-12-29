@@ -12,7 +12,7 @@
 | 主页 | https://fenix.ur.edu.pl/~mkepski/ds/uf.html |
 | 内容 | 70 段序列：30 段跌倒 + 40 段日常活动（ADL） |
 | 设备 | 2 台 Microsoft Kinect（cam0 正对、cam1 顶装），含深度图与加速度数据 |
-| 本仓库已用 | 仅下载 `cam0` 的 RGB 视频（`fall-01..30-cam0.mp4`、`adl-01..40-cam0.mp4`） |
+| 本仓库已用 | 下载 `cam0` 的 mp4 视频（`fall-01..30-cam0.mp4`、`adl-01..40-cam0.mp4`） |
 | 存放位置 | `datasets/raw/urfall/`（已被 `.gitignore` 排除） |
 | 许可 | CC BY-NC-SA 4.0，仅限非商业学术用途 |
 | 引用 | Bogdan Kwolek, Michal Kepski, *Human fall detection on embedded platform using depth maps and wireless accelerometer*, Computer Methods and Programs in Biomedicine, 117(3), 2014, pp. 489–501. |
@@ -28,6 +28,8 @@
 ```
 
 校验只确认了文件完整和格式合法，**尚未验证每段视频能否正常解码、时长和对应用例是否与官方说明一致**。
+
+**实际抽帧核对（2026-12-29）：** 70 段视频均可正常解码，分辨率均为 640×240、30 fps。`cam0` 的 mp4 画面是**左侧深度图与右侧彩色 RGB 画面并排**，不是纯 RGB 画面；后续做姿态检测需要先裁出右侧 RGB 区域（约 `x=320..640`），不能直接把整帧当作彩色图输入。
 
 **为什么选它：**
 - 视频是真实室内场景、固定机位，和本项目“居家固定摄像头”设定接近；
