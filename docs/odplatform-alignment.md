@@ -41,6 +41,15 @@ uv run odp fall inspect urfall --frames 12
 - `metadata.json`、`metadata.csv`：每段视频的分辨率、帧率、帧数、时长、可读性和预览路径；
 - `previews/*.jpg`：带时间戳和帧号的拼图，用于人工确认动作起止和触地时刻。
 
+本次实际运行结果：
+
+- 运行引用：`urfall/inspect/20261229-193338-8aaf`
+- 70 段视频全部可读，70 张预览图全部生成
+- 视频均为 640×240、30 fps，共 92.47 MB；帧数 55～400，时长 1.833～13.333 秒
+- 元数据：`runs/urfall/inspect/20261229-193338-8aaf/metadata.json`（以及同名 `.csv`）
+
+另已下载官方逐帧标签到 `data/raw/urfall/labels/`，统计与注意事项见 [数据来源登记](data-sources.md)。这一步只完成体检、预览和标注依据整理，尚未生成最终事件真值表。
+
 原始视频只读，仍放在 `data/raw/urfall/`；该目录不进 Git。所有平台新增依赖通过 `uv add` 声明，当前新增了 `opencv-python-headless` 和 `numpy`。
 
 ## 3. 采用的项目路线
