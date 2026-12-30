@@ -18,6 +18,9 @@ def validate_args(args: Namespace) -> int | None:
         if args.elder_id is None:
             print("错误：离线 --video 模式必须提供 --elder-id", file=sys.stderr)
             return 2
+        if args.duration_seconds is not None:
+            print("错误：--duration-seconds 只支持流式模式", file=sys.stderr)
+            return 2
     else:
         if args.save_jsonl is not None:
             print("错误：--save-jsonl 只支持离线 --video 模式", file=sys.stderr)
@@ -65,6 +68,11 @@ def validate_args(args: Namespace) -> int | None:
         return 2
     if not math.isfinite(args.heartbeat_interval_seconds) or args.heartbeat_interval_seconds <= 0:
         print("错误：--heartbeat-interval-seconds 必须是大于 0 的有限数", file=sys.stderr)
+        return 2
+    if args.duration_seconds is not None and (
+        not math.isfinite(args.duration_seconds) or args.duration_seconds <= 0
+    ):
+        print("错误：--duration-seconds 必须是大于 0 的有限数", file=sys.stderr)
         return 2
     if args.api_url is not None:
         if not args.api_username or not args.api_password:

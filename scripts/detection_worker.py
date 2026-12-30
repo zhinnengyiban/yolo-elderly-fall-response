@@ -100,6 +100,12 @@ def parse_args() -> argparse.Namespace:
         help="检测会话心跳间隔秒数，默认 10（应小于后端心跳超时，默认 30 秒）",
     )
     parser.add_argument(
+        "--duration-seconds",
+        type=float,
+        default=None,
+        help="流式模式运行多少秒后正常结束，便于真实摄像头短时测试；不设置则一直运行到流结束",
+    )
+    parser.add_argument(
         "--api-url",
         default=None,
         help="后端地址，例如 http://127.0.0.1:8010；不提供则只检测不创建事件",
@@ -445,7 +451,13 @@ def safe_source_label(source: int | str) -> str:
 
 def open_capture(source: int | str) -> cv2.VideoCapture:
     """打开视频源并尽量减小缓冲。"""
-    capture = cv2.VideoCapture(source)
+    if isinstance(source, int) and sys.platform.startswith("win"):
+        capture = cv2.VideoCapture(source, cv2.CAP_DSHOW)
+        if not capture.isOpened():
+            capture.release()
+            capture = cv2.VideoCapture(source)
+    else:
+        capture = cv2.VideoCapture(source)
     if capture.isOpened():
         capture.set(cv2.CAP_PROP_BUFFERSIZE, 1)
     return capture
@@ -583,6 +595,7 @@ def run_stream(args: argparse.Namespace, model: Any, device: str) -> int:
     tracker: StreamAlarmTracker | None = None
     frame_index = 0
     processed_frames = 0
+    detected_frames = 0
     alarm_count = 0
     reconnects = 0
     inference_ms_total = 0.0
@@ -622,6 +635,12 @@ def run_stream(args: argparse.Namespace, model: Any, device: str) -> int:
                 print(f"检测会话已登记：id={session_id}")
 
         while True:
+            if (
+                args.duration_seconds is not None
+                and time.monotonic() - started >= args.duration_seconds
+            ):
+                print(f"已达到运行时长上限 {args.duration_seconds:g} 秒，停止流式检测")
+                break
             ok, frame = capture.read()
             if not ok:
                 if not live:
@@ -648,6 +667,8 @@ def run_stream(args: argparse.Namespace, model: Any, device: str) -> int:
                 result = model.predict(cropped, conf=args.conf, verbose=False, device=device)[0]
                 inference_ms_total += (time.monotonic() - inference_started) * 1000.0
                 detections = detection_rows(result)
+                if detections:
+                    detected_frames += 1
                 time_s = time.monotonic() - started if live else frame_index / fps
                 record = {
                     "video": label,
@@ -689,9 +710,14 @@ def run_stream(args: argparse.Namespace, model: Any, device: str) -> int:
         elif camera_profile is not None:
             update_camera_status(args, "OFFLINE")
 
+    elapsed_total = max(time.monotonic() - started, 1e-6)
+    average_ms = inference_ms_total / processed_frames if processed_frames else None
     print(
-        f"流式检测结束：处理 {processed_frames} 个采样帧，产生 {alarm_count} 次报警"
+        f"流式检测结束：处理 {processed_frames} 个采样帧（{detected_frames} 帧检出人体），"
+        f"产生 {alarm_count} 次报警"
         + (f"，重连 {reconnects} 次" if reconnects else "")
+        + (f"；平均推理 {average_ms:.1f} ms/帧" if average_ms is not None else "")
+        + f"；运行 {elapsed_total:.1f} 秒"
     )
     return 0
 

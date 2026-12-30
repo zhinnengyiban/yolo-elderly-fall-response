@@ -96,7 +96,7 @@
   - 停用摄像头不能创建会话；
   - 心跳可延长存活时间；同一摄像头仍有活动会话时，超时会话不会把摄像头下线；
   - 事件可通过 `session_id` 关联到检测会话。
-- 规则、流式跟踪与工作进程配置测试：**26 项通过**。
+- 规则、流式跟踪与工作进程配置测试：**27 项通过**。
 - 真实 HTTP 集成验证（临时数据库，`FALL_SESSION_HEARTBEAT_TIMEOUT_SECONDS=5`，心跳间隔 0.5 秒）：
   - 工作进程只传 `--camera-id 1`，自动登记检测会话 1；
   - 运行期间摄像头状态观察为 `OFFLINE → ONLINE → OFFLINE`；
@@ -104,6 +104,11 @@
   - 结束时 `fps` 和 `avg_inference_ms` 均有值，事件 1 的 `session_id=1`；
   - 随后手动创建一个无心跳的会话 2，约 5 秒后被调度器标记为 `FAILED`，错误说明包含“心跳超时”，摄像头 2 从 `ONLINE` 恢复为 `OFFLINE`；
   - 验证结束后临时服务、数据库、视频和脚本已清理。
+- 本机 Integrated Camera 真实摄像头实测：
+  - 摄像头档案 `stream_url="0"`，`--crop full --duration-seconds 20 --heartbeat-interval-seconds 2`；
+  - 会话 `source_type=CAMERA`、`source_path=camera-0`，状态 `RUNNING → STOPPED`；
+  - 运行期间记录到 10 次不同心跳，摄像头 `OFFLINE → ONLINE → OFFLINE`；
+  - 101 个采样帧全部检出人体，0 次报警，平均推理 16.6 ms/帧，无截图/录像保存。
 
 ## 6. 当前限制
 

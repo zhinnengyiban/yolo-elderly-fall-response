@@ -1,7 +1,7 @@
 # 答辩演示与验收指南
 
 > 适用版本：提交 `02ef5ef` 之后的当前原型。演示前请先阅读第 1 节的环境检查和第 6 节的注意事项。  
-> 本指南中的演示使用本地 SQLite、本机后端和本地视频模拟流，**不需要真实摄像头也可以完成完整业务流程**。
+> 本指南中的演示使用本地 SQLite、本机后端和本地视频模拟流，**不需要真实摄像头也可以完成完整业务流程**。本机 Integrated Camera 的真实采集/推理/会话链路短测记录见 [真实摄像头短时实测记录](real-camera-test.md)。
 
 ## 1. 演示前检查
 
@@ -13,7 +13,7 @@ cd yolo-elderly-fall-response
 # 1. 后端自动化测试（应为 16 passed）
 .venv\Scripts\python.exe -m pytest backend\tests -q
 
-# 2. 规则、流式和工作进程配置测试（应为 26 passed）
+# 2. 规则、流式和工作进程配置测试（应为 27 passed）
 .venv\Scripts\python.exe -m unittest discover -s tests
 
 # 3. 前端脚本语法检查（仅当 PATH 中有 Node 时；非运行系统必需）
@@ -153,7 +153,7 @@ http://127.0.0.1:8010/
 2. 右上角 Authorize 填入令牌；
 3. 调用 `GET /api/v1/detection-sessions` 查看会话、`GET /api/v1/notifications` 查看通知发件箱。
 
-真实摄像头/RTSP 演示需要先准备视频源，才能使用仅 `--camera-id` 的命令；当前项目只用本地视频模拟流验证。
+真实摄像头/RTSP 演示需要先准备视频源，才能使用仅 `--camera-id` 的命令。本机 Integrated Camera 已完成 20.8 秒短测（见[真实摄像头实测记录](real-camera-test.md)）：在档案中把摄像头 1 的 `stream_url` 设为 `"0"`，用 `--camera-id 1 --crop full --duration-seconds 20 --heartbeat-interval-seconds 2 --no-snapshot` 运行；该测试验证了真实采集、推理、心跳和状态切换，**没有安排真实跌倒动作，也没有验证 RTSP/网络摄像头**。
 
 ### 第 8 步（可选）：短超时自动告警与升级
 
@@ -201,7 +201,11 @@ $env:FALL_SCHEDULER_INTERVAL_SECONDS = "0.5"
 
 **问：检测速度和实时性如何？**
 
-答：在 RTX 4060 Laptop 上，预训练 YOLO11n-Pose 平均推理约 9 ms/帧（采样间隔 3 帧，约 10 fps）。流式模式复算 15 秒滚动窗口，测试中播放模拟流可正常工作；但没有在真实摄像头/RTSP 设备上做长期延迟、内存和丢线测试。
+答：在 RTX 4060 Laptop 上，UR Fall 离线推理在 640×240 裁剪图上平均约 9 ms/帧（每 3 帧取 1 帧，约 10 fps）。本机 Integrated Camera 实测原始采集约 14.7 fps，默认 stride 3 时有效采样约 4.9 次/秒，平均推理 16.6 ms/帧（640×480 全幅）；20.8 秒内没有触发报警。真实跌倒、RTSP/网络摄像头、长期延迟、内存和丢线测试尚未完成。
+
+**问：真实摄像头测到了什么程度？**
+
+答：只用本机 Integrated Camera 做了 20.8 秒采集/推理链路短测：101 个采样帧都检出了人体，摄像头和检测会话状态、心跳切换正常，0 次报警。没有做真实跌倒动作、不同光照/遮挡、RTSP、长时间运行和准确率评估，因此不能把这次测试当作真实跌倒识别性能验证。
 
 **问：底座 ODPlatform 做了什么，你自己做了什么？**
 
@@ -229,12 +233,13 @@ $env:FALL_SCHEDULER_INTERVAL_SECONDS = "0.5"
 ## 7. 验收清单
 
 - [ ] 后端 16 项测试通过；
-- [ ] 规则/流式/工作进程配置 26 项测试通过；
+- [ ] 规则/流式/工作进程配置 27 项测试通过；
 - [ ] 如本机有 Node，`node --check backend/app/static/app.js` 通过；
 - [ ] 管理员、家属、社区三种账号可以登录；
 - [ ] 事件 → 语音确认 → 告警 → 接警 → 工单 → 完成 → 复核闭环可演示；
 - [ ] 家属数据范围正确，管理页面可用；
 - [ ] 摄像头档案模式可以读取所属老人/视频源，并登记检测会话；
+- [ ] 如本机摄像头可用，真实采集、推理、会话心跳和状态切换链路已验证；
 - [ ] Webhook 通知可以在本地接收器看到；
 - [ ] 论文/答辩引用数据以 [实验记录与系统验证汇总](experiment-summary.md) 为准；
 - [ ] 已明确说明 ODPlatform 底座边界、探索性结果和当前限制。

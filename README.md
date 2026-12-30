@@ -28,6 +28,7 @@
 | [后端告警处置闭环原型](docs/backend-prototype.md) | SQLite 表、事件/告警/工单状态机、后台超时调度、REST 接口与测试结果 |
 | [检测工作进程与后端联动](docs/detection-worker.md) | 视频检测 → 报警截图 → HTTP 创建事件，以及使用参数 |
 | [实时摄像头/RTSP 流检测与事件去重](docs/realtime-stream.md) | 流式输入、滚动缓冲、冷却、重连、幂等键与验证结果 |
+| [真实摄像头短时实测记录](docs/real-camera-test.md) | 本机 Integrated Camera 采集、推理、会话心跳和状态切换实测 |
 | [摄像头点位、监护关系与数据级权限](docs/cameras-and-permissions.md) | 摄像头档案、老人-家属绑定、角色数据范围与管理接口 |
 | [检测会话、心跳与异常状态恢复](docs/detection-sessions.md) | 检测会话生命周期、心跳、超时恢复、工作进程指标与接口 |
 | [本地 Webhook 告警通知](docs/webhook-notifications.md) | 通知发件箱、Webhook 投递、失败重试、本地接收器与验证 |

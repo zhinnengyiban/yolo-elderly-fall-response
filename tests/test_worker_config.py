@@ -31,6 +31,7 @@ def _args(**overrides: object) -> argparse.Namespace:
         "cooldown_seconds": 60.0,
         "reconnect_seconds": 3.0,
         "heartbeat_interval_seconds": 10.0,
+        "duration_seconds": None,
         "api_url": "http://127.0.0.1:8010",
         "api_username": "admin1",
         "api_password": "admin123",
@@ -109,6 +110,29 @@ class ValidateArgsTests(unittest.TestCase):
             heartbeat_interval_seconds=0,
         )
         self.assertEqual(_validate(args), 2)
+
+    def test_duration_seconds_must_be_positive_and_stream_only(self) -> None:
+        args = _args(
+            elder_id=1,
+            stream_source="0",
+            camera_id=None,
+            duration_seconds=0,
+        )
+        self.assertEqual(_validate(args), 2)
+        args = _args(
+            video=EXISTING_FILE,
+            elder_id=1,
+            camera_id=1,
+            duration_seconds=5,
+        )
+        self.assertEqual(_validate(args), 2)
+        args = _args(
+            elder_id=1,
+            stream_source="0",
+            camera_id=None,
+            duration_seconds=5,
+        )
+        self.assertIsNone(_validate(args))
 
 
 class ApplyCameraProfileTests(unittest.TestCase):
