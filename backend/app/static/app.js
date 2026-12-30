@@ -3,6 +3,10 @@ const state = {
   user: null,
   elders: [],
   events: [],
+  cameras: [],
+  users: [],
+  guardians: [],
+  editingCameraId: null,
   selectedEventId: null,
   currentDetail: null,
   refreshTimer: null,
@@ -40,6 +44,8 @@ const VOICE_TEXT = {
 };
 const ROLE_TEXT = { ADMIN: "管理员", FAMILY: "家属", COMMUNITY: "社区人员" };
 const ALERT_LEVEL = { FAMILY: "家属", COMMUNITY: "社区" };
+const CAMERA_STATUS_TEXT = { ONLINE: "在线", OFFLINE: "离线", DISABLED: "已停用" };
+const ROOM_TEXT = { LIVING_ROOM: "客厅", BEDROOM: "卧室", OTHER: "其他" };
 
 const $ = (id) => document.getElementById(id);
 
@@ -77,6 +83,11 @@ function alertBadge(status) {
 function orderBadge(status) {
   const kind = status === "COMPLETED" ? "good" : status === "CANCELLED" ? "" : "blue";
   return badge(ORDER_STATUS[status] || status, kind);
+}
+
+function cameraStatusBadge(status) {
+  const kind = status === "ONLINE" ? "good" : status === "DISABLED" ? "danger" : "warn";
+  return badge(CAMERA_STATUS_TEXT[status] || status, kind);
 }
 
 function showToast(message, kind = "") {
@@ -141,6 +152,10 @@ function clearSession() {
   state.token = null;
   state.user = null;
   state.events = [];
+  state.cameras = [];
+  state.users = [];
+  state.guardians = [];
+  state.editingCameraId = null;
   state.currentDetail = null;
   state.selectedEventId = null;
   sessionStorage.removeItem("fall_token");
@@ -160,8 +175,10 @@ async function showApp() {
     state.user.role === "FAMILY"
       ? "仅显示当前账号关联老人的事件"
       : "点击事件查看语音确认、告警和工单";
+  $("view-tabs").classList.toggle("hidden", state.user.role !== "ADMIN");
   await loadElders();
   await refreshAll();
+  await showView("events");
   if (state.refreshTimer) clearInterval(state.refreshTimer);
   state.refreshTimer = setInterval(() => {
     if (state.token) refreshAll().catch(() => {});
@@ -170,10 +187,178 @@ async function showApp() {
 
 async function loadElders() {
   state.elders = await apiJson("/api/v1/elders");
-  const select = $("create-elder");
-  select.innerHTML = state.elders
+  const options = state.elders
     .map((elder) => `<option value="${elder.id}">${escapeHtml(elder.name)}（ID ${elder.id}）</option>`)
     .join("");
+  for (const id of ["create-elder", "camera-elder", "guardian-elder"]) {
+    const select = $(id);
+    if (!select) continue;
+    const previous = select.value;
+    select.innerHTML = options;
+    if ([...select.options].some((option) => option.value === previous)) {
+      select.value = previous;
+    }
+    if (!select.value && state.elders.length) {
+      select.value = String(state.elders[0].id);
+    }
+  }
+}
+
+async function showView(view) {
+  if (view === "manage" && (!state.user || state.user.role !== "ADMIN")) return;
+  $("events-view").classList.toggle("hidden", view !== "events");
+  $("manage-view").classList.toggle("hidden", view !== "manage");
+  $("tab-events").classList.toggle("active", view === "events");
+  $("tab-manage").classList.toggle("active", view === "manage");
+  if (view === "manage") await loadManageData();
+}
+
+async function loadManageData() {
+  if (!state.user || state.user.role !== "ADMIN") return;
+  const [cameras, users] = await Promise.all([
+    apiJson("/api/v1/cameras"),
+    apiJson("/api/v1/users"),
+  ]);
+  state.cameras = cameras;
+  state.users = users;
+  populateGuardianUserSelect();
+  renderCameraList();
+  await loadGuardians();
+}
+
+async function loadGuardians() {
+  const elderId = Number($("guardian-elder").value);
+  if (!elderId) {
+    state.guardians = [];
+    renderGuardianList();
+    return;
+  }
+  state.guardians = await apiJson(`/api/v1/elders/${elderId}/guardians`);
+  renderGuardianList();
+}
+
+function populateGuardianUserSelect() {
+  const select = $("guardian-user");
+  const previous = select.value;
+  const familyUsers = state.users.filter((user) => user.role === "FAMILY" && user.is_active);
+  select.innerHTML = familyUsers.length
+    ? familyUsers
+        .map(
+          (user) =>
+            `<option value="${user.id}">${escapeHtml(user.display_name)}（${escapeHtml(user.username)}）</option>`,
+        )
+        .join("")
+    : `<option value="">暂无可用家属账号</option>`;
+  if (familyUsers.some((user) => String(user.id) === previous)) select.value = previous;
+}
+
+function renderCameraList() {
+  const list = $("camera-list");
+  if (!state.cameras.length) {
+    list.innerHTML = `<p class="empty-inline">暂无摄像头点位，可在上方新增。</p>`;
+    return;
+  }
+  const elderMap = Object.fromEntries(state.elders.map((elder) => [elder.id, elder.name]));
+  list.innerHTML = state.cameras
+    .map(
+      (camera) => `<div class="manage-item">
+        <div>
+          <div><strong>${escapeHtml(camera.name)}</strong> ${cameraStatusBadge(camera.status)}</div>
+          <div class="manage-meta">${escapeHtml(elderMap[camera.elder_id] || `老人 #${camera.elder_id}`)} · ${escapeHtml(ROOM_TEXT[camera.room_type] || "未指定房间")} · 视频源：${camera.stream_url ? "已配置" : "未配置"}${camera.privacy_masked ? " · 隐私遮挡开启" : ""}</div>
+        </div>
+        <button class="action-btn" data-action="edit-camera" data-camera-id="${camera.id}">编辑</button>
+      </div>`,
+    )
+    .join("");
+}
+
+function renderGuardianList() {
+  const list = $("guardian-list");
+  if (!state.guardians.length) {
+    list.innerHTML = `<p class="empty-inline">当前老人还没有绑定家属账号。</p>`;
+    return;
+  }
+  list.innerHTML = state.guardians
+    .map(
+      (guardian) => `<div class="manage-item">
+        <div>
+          <div><strong>${escapeHtml(guardian.display_name)}</strong> <span class="muted">${escapeHtml(guardian.username)}</span>${guardian.is_primary ? ` ${badge("主要联系人", "blue")}` : ""}</div>
+          <div class="manage-meta">关系：${escapeHtml(guardian.relation || "未填写")}</div>
+        </div>
+        <button class="action-btn danger" data-action="remove-guardian" data-user-id="${guardian.user_id}">移除</button>
+      </div>`,
+    )
+    .join("");
+}
+
+function resetCameraForm() {
+  $("camera-form").reset();
+  $("camera-room").value = "";
+  $("camera-status").value = "OFFLINE";
+  $("camera-privacy").checked = false;
+  if (state.elders.length) $("camera-elder").value = String(state.elders[0].id);
+  state.editingCameraId = null;
+  $("camera-submit").textContent = "新增摄像头";
+  $("camera-cancel").classList.add("hidden");
+}
+
+function startEditCamera(cameraId) {
+  const camera = state.cameras.find((item) => item.id === cameraId);
+  if (!camera) return;
+  state.editingCameraId = camera.id;
+  $("camera-elder").value = String(camera.elder_id);
+  $("camera-name").value = camera.name;
+  $("camera-room").value = camera.room_type || "";
+  $("camera-status").value = camera.status;
+  $("camera-url").value = camera.stream_url || "";
+  $("camera-privacy").checked = Boolean(camera.privacy_masked);
+  $("camera-submit").textContent = "保存修改";
+  $("camera-cancel").classList.remove("hidden");
+}
+
+async function handleCameraSubmit(event) {
+  event.preventDefault();
+  const elderId = Number($("camera-elder").value);
+  const name = $("camera-name").value.trim();
+  if (!elderId) throw new Error("请选择所属老人");
+  if (!name) throw new Error("请填写点位名称");
+  const payload = {
+    elder_id: elderId,
+    name,
+    room_type: $("camera-room").value || null,
+    stream_url: $("camera-url").value.trim() || null,
+    privacy_masked: $("camera-privacy").checked ? 1 : 0,
+    status: $("camera-status").value,
+  };
+  if (state.editingCameraId != null) {
+    await apiJson(`/api/v1/cameras/${state.editingCameraId}`, { method: "PATCH", body: payload });
+    showToast("摄像头已更新", "success");
+  } else {
+    await apiJson("/api/v1/cameras", { method: "POST", body: payload });
+    showToast("摄像头已新增", "success");
+  }
+  resetCameraForm();
+  await loadManageData();
+}
+
+async function handleGuardianSubmit(event) {
+  event.preventDefault();
+  const elderId = Number($("guardian-elder").value);
+  const userId = Number($("guardian-user").value);
+  if (!elderId) throw new Error("请选择老人");
+  if (!userId) throw new Error("请选择家属账号");
+  await apiJson(`/api/v1/elders/${elderId}/guardians`, {
+    method: "POST",
+    body: {
+      user_id: userId,
+      relation: $("guardian-relation").value.trim() || null,
+      is_primary: $("guardian-primary").checked,
+    },
+  });
+  showToast("监护关系已保存", "success");
+  $("guardian-relation").value = "";
+  $("guardian-primary").checked = false;
+  await loadGuardians();
 }
 
 async function refreshAll() {
@@ -490,6 +675,44 @@ async function boot() {
     showLogin();
   });
   $("refresh-btn").addEventListener("click", () => refreshAll().catch((error) => showToast(error.message, "error")));
+  $("tab-events").addEventListener("click", () => {
+    showView("events").catch((error) => showToast(error.message, "error"));
+  });
+  $("tab-manage").addEventListener("click", () => {
+    showView("manage").catch((error) => showToast(error.message, "error"));
+  });
+  $("manage-refresh-btn").addEventListener("click", () => {
+    loadManageData().catch((error) => showToast(error.message, "error"));
+  });
+  $("camera-form").addEventListener("submit", (event) => {
+    handleCameraSubmit(event).catch((error) => showToast(error.message || "摄像头保存失败", "error"));
+  });
+  $("camera-cancel").addEventListener("click", resetCameraForm);
+  $("camera-list").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-action='edit-camera']");
+    if (button) startEditCamera(Number(button.dataset.cameraId));
+  });
+  $("guardian-elder").addEventListener("change", () => {
+    loadGuardians().catch((error) => showToast(error.message, "error"));
+  });
+  $("guardian-form").addEventListener("submit", (event) => {
+    handleGuardianSubmit(event).catch((error) => showToast(error.message || "监护关系保存失败", "error"));
+  });
+  $("guardian-list").addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-action='remove-guardian']");
+    if (!button) return;
+    const elderId = Number($("guardian-elder").value);
+    const userId = Number(button.dataset.userId);
+    if (!elderId || !userId) return;
+    if (!window.confirm("确认移除该家属的监护关系？移除后其将无法访问这位老人的数据。")) return;
+    try {
+      await api(`/api/v1/elders/${elderId}/guardians/${userId}`, { method: "DELETE" });
+      showToast("已移除监护关系", "success");
+      await loadGuardians();
+    } catch (error) {
+      showToast(error.message || "移除失败", "error");
+    }
+  });
   $("event-list").addEventListener("click", (event) => {
     const button = event.target.closest("[data-event-id]");
     if (!button) return;

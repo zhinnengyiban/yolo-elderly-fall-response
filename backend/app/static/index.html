@@ -42,12 +42,16 @@
         </div>
       </div>
       <div class="topbar-right">
+        <nav id="view-tabs" class="view-tabs hidden" aria-label="页面切换">
+          <button type="button" id="tab-events" class="tab-btn active" data-view="events">告警处置</button>
+          <button type="button" id="tab-manage" class="tab-btn" data-view="manage">档案管理</button>
+        </nav>
         <span id="user-label" class="user-chip"></span>
         <button id="logout-btn" class="ghost-btn">退出</button>
       </div>
     </header>
 
-    <main class="layout">
+    <main id="events-view" class="layout">
       <section class="dashboard-grid" id="dashboard-grid">
         <div class="stat-card"><span>事件总数</span><strong id="stat-events">—</strong></div>
         <div class="stat-card"><span>待处理事件</span><strong id="stat-pending-events">—</strong></div>
@@ -86,6 +90,83 @@
             <p>从左侧选择一条事件查看详情</p>
           </div>
           <div id="detail-content" class="hidden"></div>
+        </section>
+      </div>
+    </main>
+
+    <main id="manage-view" class="layout hidden">
+      <div class="manage-grid">
+        <section class="panel">
+          <div class="panel-header">
+            <div>
+              <h2>摄像头点位</h2>
+              <p class="panel-subtitle">按所属老人维护点位；视频源地址仅管理员接口返回。</p>
+            </div>
+            <button id="manage-refresh-btn" class="ghost-btn" type="button">刷新</button>
+          </div>
+          <form id="camera-form" class="form-grid">
+            <label>所属老人
+              <select id="camera-elder" required></select>
+            </label>
+            <label>点位名称
+              <input id="camera-name" type="text" maxlength="64" placeholder="例如客厅摄像头" required>
+            </label>
+            <label>房间类型
+              <select id="camera-room">
+                <option value="">未指定</option>
+                <option value="LIVING_ROOM">客厅</option>
+                <option value="BEDROOM">卧室</option>
+                <option value="OTHER">其他</option>
+              </select>
+            </label>
+            <label>状态
+              <select id="camera-status">
+                <option value="OFFLINE">离线</option>
+                <option value="ONLINE">在线</option>
+                <option value="DISABLED">已停用</option>
+              </select>
+            </label>
+            <label class="span-2">视频源地址
+              <input id="camera-url" type="text" maxlength="512" placeholder="rtsp://…、摄像头编号或本地视频路径；可留空">
+            </label>
+            <label class="checkbox-field">
+              <input id="camera-privacy" type="checkbox"> 启用隐私遮挡（仅保存配置）
+            </label>
+            <div class="form-actions span-2">
+              <button id="camera-submit" type="submit" class="primary-btn small">新增摄像头</button>
+              <button id="camera-cancel" type="button" class="ghost-btn hidden">取消编辑</button>
+            </div>
+          </form>
+          <div id="camera-list" class="manage-list"></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-header">
+            <div>
+              <h2>监护关系</h2>
+              <p class="panel-subtitle">为家属账号绑定可访问的老人；移除后权限立即收回。</p>
+            </div>
+          </div>
+          <div class="form-grid single">
+            <label>当前老人
+              <select id="guardian-elder"></select>
+            </label>
+          </div>
+          <div id="guardian-list" class="manage-list"></div>
+          <form id="guardian-form" class="form-grid">
+            <label>家属账号
+              <select id="guardian-user" required></select>
+            </label>
+            <label>关系
+              <input id="guardian-relation" type="text" maxlength="32" placeholder="例如子女">
+            </label>
+            <label class="checkbox-field">
+              <input id="guardian-primary" type="checkbox"> 设为主要联系人
+            </label>
+            <div class="form-actions span-2">
+              <button type="submit" class="primary-btn small">添加/更新监护关系</button>
+            </div>
+          </form>
         </section>
       </div>
     </main>

@@ -528,6 +528,13 @@ def test_local_ui_assets_served(client):
     page = client.get("/")
     assert page.status_code == 200
     assert "居家老人跌倒检测与呼救响应系统" in page.text
+    assert 'id="view-tabs"' in page.text
+    assert 'id="manage-view"' in page.text
+    assert 'id="camera-form"' in page.text
+    assert 'id="guardian-form"' in page.text
     script = client.get("/static/app.js")
     assert script.status_code == 200
     assert "async function refreshAll" in script.text
+    assert "async function loadManageData" in script.text
+    assert "async function handleCameraSubmit" in script.text
+    assert "async function handleGuardianSubmit" in script.text
