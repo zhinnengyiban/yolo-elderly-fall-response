@@ -63,6 +63,9 @@ def validate_args(args: Namespace) -> int | None:
     if not math.isfinite(args.reconnect_seconds) or args.reconnect_seconds <= 0:
         print("错误：--reconnect-seconds 必须是大于 0 的有限数", file=sys.stderr)
         return 2
+    if not math.isfinite(args.heartbeat_interval_seconds) or args.heartbeat_interval_seconds <= 0:
+        print("错误：--heartbeat-interval-seconds 必须是大于 0 的有限数", file=sys.stderr)
+        return 2
     if args.api_url is not None:
         if not args.api_username or not args.api_password:
             print("错误：提供 --api-url 时必须同时提供 --api-username 和 --api-password", file=sys.stderr)

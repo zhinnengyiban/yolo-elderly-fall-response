@@ -27,6 +27,10 @@ from app.schemas import (
     ContactOut,
     ContactUpdate,
     DashboardOut,
+    DetectionSessionCreate,
+    DetectionSessionHeartbeat,
+    DetectionSessionOut,
+    DetectionSessionStop,
     ElderCreate,
     ElderOut,
     ElderUpdate,
@@ -59,6 +63,12 @@ from app.services.common import (
 )
 from app.services.contacts import create_contact, list_contacts, update_contact
 from app.services.dashboard import dashboard_summary
+from app.services.detection_sessions import (
+    create_session,
+    heartbeat_session,
+    list_sessions,
+    stop_session,
+)
 from app.services.elders import create_elder, get_elder, list_elders, update_elder
 from app.services.events import create_event, event_detail_data, list_events, submit_voice_response
 from app.services.guardians import add_guardian, list_guardians, remove_guardian
@@ -259,6 +269,67 @@ def update_camera_api(
     db: Session = Depends(get_db),
 ) -> CameraOut:
     return camera_out(update_camera(db, camera_id, payload, current_user.id), current_user)
+
+
+@app.get("/api/v1/detection-sessions", response_model=list[DetectionSessionOut])
+def list_detection_sessions_api(
+    camera_id: int | None = None,
+    status: str | None = None,
+    limit: int = Query(default=100, ge=1, le=500),
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db),
+) -> list[DetectionSessionOut]:
+    return [
+        DetectionSessionOut.model_validate(session)
+        for session in list_sessions(
+            db,
+            current_user.id,
+            camera_id=camera_id,
+            status=status,
+            limit=limit,
+        )
+    ]
+
+
+@app.post("/api/v1/detection-sessions", response_model=DetectionSessionOut, status_code=201)
+def create_detection_session_api(
+    payload: DetectionSessionCreate,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db),
+) -> DetectionSessionOut:
+    return DetectionSessionOut.model_validate(
+        create_session(db, payload, current_user.id)
+    )
+
+
+@app.post(
+    "/api/v1/detection-sessions/{session_id}/heartbeat",
+    response_model=DetectionSessionOut,
+)
+def heartbeat_detection_session_api(
+    session_id: int,
+    payload: DetectionSessionHeartbeat,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db),
+) -> DetectionSessionOut:
+    return DetectionSessionOut.model_validate(
+        heartbeat_session(db, session_id, payload, current_user.id)
+    )
+
+
+@app.post(
+    "/api/v1/detection-sessions/{session_id}/stop",
+    response_model=DetectionSessionOut,
+)
+def stop_detection_session_api(
+    session_id: int,
+    payload: DetectionSessionStop,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db),
+) -> DetectionSessionOut:
+    return DetectionSessionOut.model_validate(
+        stop_session(db, session_id, payload, current_user.id)
+    )
 
 
 @app.get("/api/v1/elders/{elder_id}/guardians", response_model=list[GuardianOut])

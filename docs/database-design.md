@@ -4,7 +4,7 @@
 
 第一版使用 SQLite，开启外键约束和 WAL 模式，便于本地部署和备份。表结构不依赖 SQLite 独有语法，后续可迁移到 MySQL。
 
-> 实现说明（当前原型）：已实现 `users`、`elders`、`fall_events`、`voice_confirmations`、`alerts`、`alert_logs`、`work_orders`、`work_order_logs`、`event_reviews`、检测端幂等表 `event_idempotency_keys`、`cameras`、`elder_guardians` 和 `contacts`；`detection_sessions`、`system_configs` 仍未实现。`fall_events.camera_id`、`session_id` 在当前 SQLite 原型中仍是整数逻辑关联，没有建数据库外键。本文其余内容保留为完整设计目标。
+> 实现说明（当前原型）：已实现 `users`、`elders`、`fall_events`、`voice_confirmations`、`alerts`、`alert_logs`、`work_orders`、`work_order_logs`、`event_reviews`、检测端幂等表 `event_idempotency_keys`、`cameras`、`detection_sessions`、`elder_guardians` 和 `contacts`；`system_configs` 仍未实现。`fall_events.camera_id`、`session_id` 在当前 SQLite 原型中仍是整数逻辑关联，没有建数据库外键。本文其余内容保留为完整设计目标。
 
 总体约定：
 
@@ -124,6 +124,7 @@ erDiagram
 | fps | REAL | NULL | 最近统计帧率 |
 | avg_inference_ms | REAL | NULL | 平均推理耗时 |
 | started_at | DATETIME | NOT NULL | 启动时间 |
+| heartbeat_at | DATETIME | NULL | 最近一次工作进程心跳时间 |
 | stopped_at | DATETIME | NULL | 停止时间 |
 | error_message | TEXT | NULL | 异常信息 |
 

@@ -71,6 +71,24 @@ class Camera(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)
 
 
+class DetectionSession(Base):
+    """检测工作进程会话：记录视频源、运行状态、心跳和推理指标。"""
+
+    __tablename__ = "detection_sessions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    camera_id: Mapped[int] = mapped_column(ForeignKey("cameras.id"), nullable=False, index=True)
+    source_type: Mapped[str] = mapped_column(String(16), nullable=False, default="CAMERA")
+    source_path: Mapped[str | None] = mapped_column(String(512))
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="RUNNING", index=True)
+    fps: Mapped[float | None] = mapped_column(Float)
+    avg_inference_ms: Mapped[float | None] = mapped_column(Float)
+    started_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime)
+    stopped_at: Mapped[datetime | None] = mapped_column(DateTime)
+    error_message: Mapped[str | None] = mapped_column(Text)
+
+
 class Contact(Base):
     """老人紧急联系人；当前保存配置，尚未接入实际电话/短信通知。"""
 

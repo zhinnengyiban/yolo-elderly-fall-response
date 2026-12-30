@@ -41,6 +41,7 @@ def create_event(db: Session, payload: EventCreate, now: datetime | None = None)
     event = FallEvent(
         elder_id=elder.id,
         camera_id=payload.camera_id,
+        session_id=payload.session_id,
         status="AWAITING_RESPONSE",
         detected_at=detected_at,
         model_confidence=payload.model_confidence,

@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 class EventCreate(BaseModel):
     elder_id: int
     camera_id: int | None = None
+    session_id: int | None = None
     idempotency_key: str | None = Field(default=None, min_length=1, max_length=128)
     detected_at: datetime | None = None
     model_confidence: float | None = Field(default=None, ge=0.0, le=1.0)
@@ -113,6 +114,40 @@ class CameraOut(BaseModel):
     status: str
     created_at: datetime
     updated_at: datetime
+
+
+class DetectionSessionCreate(BaseModel):
+    camera_id: int
+    source_type: Literal["CAMERA", "VIDEO_FILE"] = "CAMERA"
+    source_path: str | None = Field(default=None, max_length=512)
+
+
+class DetectionSessionHeartbeat(BaseModel):
+    fps: float | None = Field(default=None, ge=0.0)
+    avg_inference_ms: float | None = Field(default=None, ge=0.0)
+
+
+class DetectionSessionStop(BaseModel):
+    status: Literal["STOPPED", "FAILED"] = "STOPPED"
+    error_message: str | None = Field(default=None, max_length=500)
+    fps: float | None = Field(default=None, ge=0.0)
+    avg_inference_ms: float | None = Field(default=None, ge=0.0)
+
+
+class DetectionSessionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    camera_id: int
+    source_type: str
+    source_path: str | None
+    status: str
+    fps: float | None
+    avg_inference_ms: float | None
+    started_at: datetime
+    heartbeat_at: datetime | None
+    stopped_at: datetime | None
+    error_message: str | None
 
 
 class ContactCreate(BaseModel):

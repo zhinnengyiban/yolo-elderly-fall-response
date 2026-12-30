@@ -96,11 +96,23 @@ PATCH  /api/v1/contacts/{id}                    修改联系人、优先级或�
 
 新创建的 FAMILY 账号需要管理员通过监护关系绑定老人后才能访问数据；联系人目前只保存配置。详见 [账号、老人档案与紧急联系人管理](../docs/profile-management.md)。
 
+检测会话接口（仅 ADMIN，供流式工作进程调用）：
+
+```text
+GET  /api/v1/detection-sessions                    查看检测会话
+POST /api/v1/detection-sessions                    登记会话并令摄像头在线
+POST /api/v1/detection-sessions/{id}/heartbeat     更新心跳与帧率/推理耗时
+POST /api/v1/detection-sessions/{id}/stop          以 STOPPED/FAILED 结束会话
+```
+
+工作进程正常退出时结束会话；进程被强制终止后，后台调度器会把心跳超时的会话标记为 `FAILED` 并恢复摄像头离线。详见 [检测会话、心跳与异常状态恢复](../docs/detection-sessions.md)。
+
 服务启动后会在进程内运行后台调度器：超过语音确认截止时间仍无应答时自动标记 `NO_RESPONSE` 并生成家属告警，家属超过接警时间仍未接警时自动升级社区。调度间隔和超时时间可用环境变量调整：
 
 ```powershell
 $env:FALL_VOICE_TIMEOUT_SECONDS = "15"       # 语音确认等待秒数
 $env:FALL_FAMILY_ACK_TIMEOUT_SECONDS = "60"  # 家属接警超时秒数
+$env:FALL_SESSION_HEARTBEAT_TIMEOUT_SECONDS = "30"  # 检测会话心跳超时秒数
 $env:FALL_SCHEDULER_INTERVAL_SECONDS = "2"   # 扫描间隔秒数
 $env:FALL_SCHEDULER_ENABLED = "1"            # 设为 0 可关闭
 ```
@@ -116,7 +128,7 @@ $env:FALL_SCHEDULER_ENABLED = "1"            # 设为 0 可关闭
   --api-username admin1 --api-password admin123
 ```
 
-流式检测可按摄像头档案自动解析所属老人和视频源，并同步在线状态：
+流式检测可按摄像头档案自动解析所属老人和视频源，并通过检测会话心跳同步在线状态：
 
 ```powershell
 .venv\Scripts\python.exe scripts\detection_worker.py `

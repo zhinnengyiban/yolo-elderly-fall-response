@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.database import SessionLocal
 from app.services.alerts import escalate_overdue
+from app.services.detection_sessions import recover_stale_sessions
 from app.services.events import check_voice_timeouts
 
 logger = logging.getLogger(__name__)
@@ -19,7 +20,12 @@ def run_timeout_scan(db: Session, now: datetime | None = None) -> dict[str, int]
     """执行一次扫描，供调度器和测试共用。"""
     timed_out = check_voice_timeouts(db, now)
     escalated = escalate_overdue(db, now)
-    return {"voice_timeouts": len(timed_out), "alerts_escalated": len(escalated)}
+    stale_sessions = recover_stale_sessions(db, now)
+    return {
+        "voice_timeouts": len(timed_out),
+        "alerts_escalated": len(escalated),
+        "sessions_expired": len(stale_sessions),
+    }
 
 
 def scan_once() -> dict[str, int]:
@@ -33,11 +39,16 @@ async def scheduler_loop(interval_seconds: float) -> None:
     while True:
         try:
             result = await asyncio.to_thread(scan_once)
-            if result["voice_timeouts"] or result["alerts_escalated"]:
+            if (
+                result["voice_timeouts"]
+                or result["alerts_escalated"]
+                or result["sessions_expired"]
+            ):
                 logger.info(
-                    "超时扫描完成：语音超时 %s 条，告警升级 %s 条",
+                    "超时扫描完成：语音超时 %s 条，告警升级 %s 条，检测会话心跳超时 %s 条",
                     result["voice_timeouts"],
                     result["alerts_escalated"],
+                    result["sessions_expired"],
                 )
         except asyncio.CancelledError:
             raise

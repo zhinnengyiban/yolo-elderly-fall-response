@@ -21,6 +21,7 @@
 
 流式模式对最近 15 秒的采样姿态做增量判定；确认报警后清空缓冲，并在冷却期内忽略重复报警。
 每次创建事件都带唯一幂等键，网络重试复用同一个键，后端不会重复创建事件。
+摄像头档案模式会登记检测会话并周期性发送心跳；正常结束或异常退出时结束会话。
 """
 
 from __future__ import annotations
@@ -91,6 +92,12 @@ def parse_args() -> argparse.Namespace:
         type=float,
         default=3.0,
         help="流式实时源读取失败后的重连等待秒数，默认 3",
+    )
+    parser.add_argument(
+        "--heartbeat-interval-seconds",
+        type=float,
+        default=10.0,
+        help="检测会话心跳间隔秒数，默认 10（应小于后端心跳超时，默认 30 秒）",
     )
     parser.add_argument(
         "--api-url",
@@ -190,6 +197,7 @@ def build_event_payload(
     *,
     elder_id: int,
     camera_id: int | None,
+    session_id: int | None,
     confidence: float | None,
     rule_version: str,
     snapshot_path: Path | None,
@@ -199,6 +207,7 @@ def build_event_payload(
     return {
         "elder_id": elder_id,
         "camera_id": camera_id,
+        "session_id": session_id,
         "idempotency_key": idempotency_key,
         "detected_at": datetime.now(timezone.utc).isoformat(),
         "model_confidence": confidence,
@@ -271,6 +280,105 @@ def update_camera_status(args: argparse.Namespace, status: str) -> bool:
         )
         return False
     print(f"摄像头档案 {args.camera_id} 状态：{status}")
+    return True
+
+
+def create_detection_session(
+    args: argparse.Namespace,
+    source_type: str,
+    source_path: str | None,
+) -> int | None:
+    """为当前摄像头登记检测会话，返回会话 ID。"""
+    if args.api_url is None or args.camera_id is None:
+        return None
+    try:
+        with httpx.Client(base_url=args.api_url.rstrip("/"), timeout=15.0) as client:
+            token = backend_login(client, args)
+            response = client.post(
+                "/api/v1/detection-sessions",
+                json={
+                    "camera_id": args.camera_id,
+                    "source_type": source_type,
+                    "source_path": source_path,
+                },
+                headers={"Authorization": f"Bearer {token}"},
+            )
+            response.raise_for_status()
+            return int(response.json()["id"])
+    except httpx.HTTPError as exc:
+        print(
+            f"警告：创建检测会话失败：{exc}{http_error_detail(exc)}",
+            file=sys.stderr,
+        )
+        return None
+
+
+def heartbeat_detection_session(
+    args: argparse.Namespace,
+    session_id: int,
+    fps: float | None,
+    avg_inference_ms: float | None,
+) -> bool:
+    """发送一次检测会话心跳；失败只告警，不中断检测。"""
+    if args.api_url is None:
+        return False
+    payload: dict[str, Any] = {}
+    if fps is not None:
+        payload["fps"] = round(fps, 3)
+    if avg_inference_ms is not None:
+        payload["avg_inference_ms"] = round(avg_inference_ms, 3)
+    try:
+        with httpx.Client(base_url=args.api_url.rstrip("/"), timeout=15.0) as client:
+            token = backend_login(client, args)
+            response = client.post(
+                f"/api/v1/detection-sessions/{session_id}/heartbeat",
+                json=payload,
+                headers={"Authorization": f"Bearer {token}"},
+            )
+            response.raise_for_status()
+            return True
+    except httpx.HTTPError as exc:
+        print(
+            f"警告：检测会话心跳失败：{exc}{http_error_detail(exc)}",
+            file=sys.stderr,
+        )
+        return False
+
+
+def finish_detection_session(
+    args: argparse.Namespace,
+    session_id: int,
+    status: str,
+    fps: float | None,
+    avg_inference_ms: float | None,
+    error_message: str | None = None,
+) -> bool:
+    """结束检测会话并上报最终状态/指标；失败由后端心跳超时恢复兜底。"""
+    if args.api_url is None:
+        return False
+    payload: dict[str, Any] = {"status": status}
+    if fps is not None:
+        payload["fps"] = round(fps, 3)
+    if avg_inference_ms is not None:
+        payload["avg_inference_ms"] = round(avg_inference_ms, 3)
+    if error_message:
+        payload["error_message"] = error_message[:500]
+    try:
+        with httpx.Client(base_url=args.api_url.rstrip("/"), timeout=15.0) as client:
+            token = backend_login(client, args)
+            response = client.post(
+                f"/api/v1/detection-sessions/{session_id}/stop",
+                json=payload,
+                headers={"Authorization": f"Bearer {token}"},
+            )
+            response.raise_for_status()
+    except httpx.HTTPError as exc:
+        print(
+            f"警告：结束检测会话失败：{exc}{http_error_detail(exc)}",
+            file=sys.stderr,
+        )
+        return False
+    print(f"检测会话 {session_id} 已结束：{status}")
     return True
 
 
@@ -380,6 +488,7 @@ def handle_stream_alarm(
     payload = build_event_payload(
         elder_id=args.elder_id,
         camera_id=args.camera_id,
+        session_id=getattr(args, "session_id", None),
         confidence=confidence,
         rule_version=DEFAULT_RULE_VERSION,
         snapshot_path=snapshot_path,
@@ -440,6 +549,7 @@ def run_offline(args: argparse.Namespace, model: Any, device: str) -> int:
     payload = build_event_payload(
         elder_id=args.elder_id,
         camera_id=args.camera_id,
+        session_id=None,
         confidence=confidence,
         rule_version=DEFAULT_RULE_VERSION,
         snapshot_path=snapshot_path,
@@ -470,21 +580,53 @@ def run_stream(args: argparse.Namespace, model: Any, device: str) -> int:
     if args.api_url is None:
         print("未提供 --api-url，仅检测不创建后端事件")
     camera_profile = getattr(args, "camera_profile", None)
-    if camera_profile is not None:
-        update_camera_status(args, "ONLINE")
-
     tracker: StreamAlarmTracker | None = None
     frame_index = 0
     processed_frames = 0
     alarm_count = 0
     reconnects = 0
+    inference_ms_total = 0.0
     started = time.monotonic()
+    last_heartbeat = started
+    session_id: int | None = None
+    exit_status = "STOPPED"
+    exit_error: str | None = None
+    args.session_id = None
+
+    def progress_metrics() -> tuple[float, float | None]:
+        elapsed = max(time.monotonic() - started, 1e-6)
+        fps_value = processed_frames / elapsed if processed_frames else 0.0
+        avg_ms = inference_ms_total / processed_frames if processed_frames else None
+        return fps_value, avg_ms
+
+    def maybe_heartbeat() -> None:
+        nonlocal last_heartbeat
+        if session_id is None:
+            return
+        if time.monotonic() - last_heartbeat < args.heartbeat_interval_seconds:
+            return
+        fps_value, avg_ms = progress_metrics()
+        heartbeat_detection_session(args, session_id, fps_value, avg_ms)
+        last_heartbeat = time.monotonic()
+
     try:
+        if camera_profile is not None:
+            source_type = "CAMERA" if live else "VIDEO_FILE"
+            source_path = safe_source_label(source) if live else str(source)
+            session_id = create_detection_session(args, source_type, source_path)
+            if session_id is None:
+                # 会话登记失败时仍尽量同步摄像头在线状态
+                update_camera_status(args, "ONLINE")
+            else:
+                args.session_id = session_id
+                print(f"检测会话已登记：id={session_id}")
+
         while True:
             ok, frame = capture.read()
             if not ok:
                 if not live:
                     break
+                maybe_heartbeat()
                 reconnects += 1
                 print(f"流读取失败，{args.reconnect_seconds:g} 秒后重连（第 {reconnects} 次）", file=sys.stderr)
                 capture.release()
@@ -502,7 +644,9 @@ def run_stream(args: argparse.Namespace, model: Any, device: str) -> int:
                         cooldown_seconds=args.cooldown_seconds,
                     )
                 cropped, _ = crop_frame(frame, args.crop)
+                inference_started = time.monotonic()
                 result = model.predict(cropped, conf=args.conf, verbose=False, device=device)[0]
+                inference_ms_total += (time.monotonic() - inference_started) * 1000.0
                 detections = detection_rows(result)
                 time_s = time.monotonic() - started if live else frame_index / fps
                 record = {
@@ -522,12 +666,27 @@ def run_stream(args: argparse.Namespace, model: Any, device: str) -> int:
                 if alarm is not None:
                     alarm_count += 1
                     handle_stream_alarm(args, alarm, cropped, detections, label)
+                maybe_heartbeat()
             frame_index += 1
     except KeyboardInterrupt:
         print("收到中断，停止流式检测")
+    except Exception as exc:
+        exit_status = "FAILED"
+        exit_error = str(exc)
+        raise
     finally:
         capture.release()
-        if camera_profile is not None:
+        final_fps, final_avg = progress_metrics()
+        if session_id is not None:
+            finish_detection_session(
+                args,
+                session_id,
+                exit_status,
+                final_fps,
+                final_avg,
+                exit_error,
+            )
+        elif camera_profile is not None:
             update_camera_status(args, "OFFLINE")
 
     print(

@@ -30,6 +30,7 @@ def _args(**overrides: object) -> argparse.Namespace:
         "stride": 3,
         "cooldown_seconds": 60.0,
         "reconnect_seconds": 3.0,
+        "heartbeat_interval_seconds": 10.0,
         "api_url": "http://127.0.0.1:8010",
         "api_username": "admin1",
         "api_password": "admin123",
@@ -98,6 +99,15 @@ class ValidateArgsTests(unittest.TestCase):
 
     def test_missing_source_and_camera_is_rejected(self) -> None:
         args = _args(elder_id=1, stream_source=None, camera_id=None)
+        self.assertEqual(_validate(args), 2)
+
+    def test_heartbeat_interval_must_be_positive(self) -> None:
+        args = _args(
+            elder_id=1,
+            stream_source="0",
+            camera_id=None,
+            heartbeat_interval_seconds=0,
+        )
         self.assertEqual(_validate(args), 2)
 
 
