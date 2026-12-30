@@ -1,0 +1,137 @@
+# 后端告警处置闭环原型
+
+## 1. 当前实现范围
+
+已完成 SQLite + SQLAlchemy + FastAPI 的核心业务闭环：
+
+```text
+疑似跌倒事件
+  → 语音确认（报平安/手动取消 → 降级；主动呼救/超时无应答 → 告警）
+  → 家属告警（超时可升级社区）
+  → 接警并自动生成处置工单
+  → 接单 → 到场 → 开始处置 → 完成
+  → 人工复核（真跌倒/误报）
+  → 统计看板
+```
+
+代码位置：[backend](<C:/Users/LENOVO/Documents/deepseek-harness/default-workspace/yolo-elderly-fall-response/backend>)
+
+### 已实现的数据表
+
+当前 9 张核心表：
+
+| 表 | 说明 |
+|---|---|
+| `users` | 家属、社区人员、管理员账号；认证接口尚未实现 |
+| `elders` | 老人档案（核心字段） |
+| `fall_events` | 跌倒事件、模型/规则证据、状态和人工复核缓存 |
+| `voice_confirmations` | 语音询问截止时间、回答类型和文本 |
+| `alerts` | 告警等级、状态、接警人、升级时间和截止时间 |
+| `alert_logs` | 告警通知/接警/升级日志 |
+| `work_orders` | 处置工单、接单人、到场/处置/完成时间和耗时 |
+| `work_order_logs` | 每次状态变化和操作人 |
+| `event_reviews` | 人工复核记录，只追加 |
+
+数据库设计中原有的 `contacts`、`cameras`、`detection_sessions`、`elder_guardians`、`system_configs` 等表尚未在本轮实现。
+
+## 2. 状态规则
+
+### 事件
+
+```text
+AWAITING_RESPONSE
+  ├─ SAFE / MANUAL_CANCEL → DOWNGRADED
+  └─ HELP / NO_RESPONSE → ALARMING → 工单完成后 CLOSED
+```
+
+### 告警
+
+```text
+NOTIFIED（家属）
+  ├─ 接警 → ACKNOWLEDGED
+  └─ 超时或手动升级 → ESCALATED（社区）
+        └─ 社区接警 → ACKNOWLEDGED
+工单完成 → CLOSED
+```
+
+`NO_RESPONSE` 只有在超过语音确认截止时间后才允许提交；`SAFE`、`MANUAL_CANCEL` 和 `HELP` 可以在等待时间内提交。
+
+### 工单
+
+```text
+PENDING → ACCEPTED → ARRIVED → IN_PROGRESS → COMPLETED
+PENDING/ACCEPTED → CANCELLED（必须填写原因）
+```
+
+- 只能按顺序推进，跳步返回 409；
+- 完成必须填写处置结果；
+- 完成工单时自动把关联事件、告警置为 `CLOSED`；
+- 每次状态变化追加一条 `work_order_logs`；
+- 接警时若事件还没有工单，自动生成一张 `PENDING` 工单。
+
+## 3. 接口清单
+
+| 方法与路径 | 用途 |
+|---|---|
+| `GET /health` | 健康检查 |
+| `POST /api/v1/events` | 检测规则报警后创建疑似事件，同时创建 15 秒语音确认计时 |
+| `GET /api/v1/events` | 按状态/老人筛选事件 |
+| `GET /api/v1/events/{id}` | 查看事件、语音确认、告警、工单、复核详情 |
+| `POST /api/v1/events/{id}/voice-response` | 提交 `SAFE`/`HELP`/`NO_RESPONSE`/`MANUAL_CANCEL` |
+| `POST /api/v1/alerts/{id}/acknowledge` | 接警并自动生成工单；角色需匹配告警等级 |
+| `POST /api/v1/alerts/{id}/escalate` | 管理员手动升级家属告警 |
+| `POST /api/v1/alerts/escalate-overdue` | 扫描并升级超时未接警的家属告警 |
+| `GET /api/v1/work-orders` | 工单列表 |
+| `POST /api/v1/work-orders/{id}/accept` | 接单 |
+| `POST /api/v1/work-orders/{id}/arrive` | 确认到场 |
+| `POST /api/v1/work-orders/{id}/start` | 开始处置 |
+| `POST /api/v1/work-orders/{id}/complete` | 完成处置 |
+| `POST /api/v1/work-orders/{id}/cancel` | 取消待接单/已接单工单 |
+| `POST /api/v1/events/{id}/review` | 人工复核 `TRUE_FALL`/`FALSE_ALARM` |
+| `GET /api/v1/dashboard/summary` | 事件、告警、工单状态和耗时统计 |
+
+未完成语音确认的事件、未接警的告警或非法工单状态都会返回明确的错误码和中文提示。
+
+## 4. 运行方式
+
+```powershell
+# 准备演示用户和老人档案
+.venv\Scripts\python.exe scripts\seed_backend_demo.py
+
+# 启动本地接口
+.venv\Scripts\python.exe -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8010
+```
+
+接口文档：http://127.0.0.1:8010/docs  
+健康检查：http://127.0.0.1:8010/health
+
+演示数据库在 `backend/data/fall_system.db`，已被 `.gitignore` 排除。
+
+## 5. 验证结果
+
+- 后端接口测试：4 项全部通过（`backend/tests/test_workflow.py`）
+- 真实 Uvicorn 启动验证：`/health` 返回正常，`/api/v1/dashboard/summary` 返回空库统计
+- 测试覆盖：
+  1. 主动呼救 → 家属接警 → 工单四步 → 复核真跌倒 → 事件/告警/工单全部关闭；
+  2. 报平安 → 事件降级、不产生告警；
+  3. 超时无应答前提交被拒绝 → 超时后生成告警 → 超时未接警升级社区 → 社区接警生成工单；
+  4. 工单跳步被拒绝、重复接警被拒绝、复核误报后 `is_true_fall=0`。
+
+## 6. 当前限制（答辩/论文中要如实说明）
+
+1. **无登录认证**：接口用 `actor_id`/`reviewer_id` 指定操作人，尚未实现 JWT、密码校验和数据权限；不能直接暴露到公网。
+2. **语音是逻辑流程，不是真实语音识别**：`voice-response` 接收前端或设备提交的结果，尚未接入麦克风、ASR 或语音合成。
+3. **通知只在数据库记录**：`alert_logs` 写站内通知记录，尚未接入短信、微信或电话。
+4. **超时升级没有后台调度器**：服务函数 `escalate_overdue` 和 HTTP 接口已存在，正式运行还需要后台定时任务。
+5. **前端未实现**：目前只有 HTTP API。
+6. **规则未接入事件接口**：离线规则评估会输出报警时间；下一步由检测工作进程在报警时调用 `POST /api/v1/events`。
+7. **业务范围**：一个事件目前最多一次语音确认和一张工单；取消工单不会自动关闭事件，后续需要补充重派或人工关闭规则。
+8. **数据表不完整**：联系人、摄像头点位、监护关系、检测会话等表待后续实现。
+
+## 7. 下一步
+
+1. 实现用户登录、JWT 和角色权限；
+2. 把检测规则与实时视频流接入，规则报警后自动创建事件；
+3. 实现本地界面：事件列表、语音确认倒计时、告警弹窗、工单流转和统计看板；
+4. 补联系人、摄像头和房间区域管理；
+5. 增加后台超时调度任务。

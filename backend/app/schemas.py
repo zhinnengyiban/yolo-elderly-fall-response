@@ -1,0 +1,157 @@
+"""FastAPI 请求与响应模型。"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class EventCreate(BaseModel):
+    elder_id: int
+    camera_id: int | None = None
+    detected_at: datetime | None = None
+    model_confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+    torso_angle: float | None = None
+    head_drop_ratio: float | None = None
+    still_duration_ms: int | None = None
+    rule_version: str | None = None
+    snapshot_path: str | None = None
+    clip_path: str | None = None
+
+
+class VoiceResponseIn(BaseModel):
+    response_type: Literal["SAFE", "HELP", "NO_RESPONSE", "MANUAL_CANCEL"]
+    transcript: str | None = None
+
+
+class ActorIn(BaseModel):
+    actor_id: int
+
+
+class WorkOrderActionIn(BaseModel):
+    actor_id: int
+    note: str | None = None
+
+
+class ReviewIn(BaseModel):
+    reviewer_id: int
+    verdict: Literal["TRUE_FALL", "FALSE_ALARM"]
+    note: str | None = None
+
+
+class EventOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    elder_id: int
+    camera_id: int | None
+    session_id: int | None
+    status: str
+    detected_at: datetime
+    track_id: int | None
+    torso_angle: float | None
+    head_drop_ratio: float | None
+    still_duration_ms: int | None
+    model_confidence: float | None
+    rule_version: str | None
+    snapshot_path: str | None
+    clip_path: str | None
+    is_true_fall: int | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class VoiceConfirmationOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    event_id: int
+    asked_at: datetime
+    deadline_at: datetime
+    response_type: str | None
+    responded_at: datetime | None
+    transcript: str | None
+    created_at: datetime
+
+
+class AlertOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    event_id: int
+    level: str
+    status: str
+    notified_at: datetime | None
+    acknowledged_at: datetime | None
+    acknowledged_by: int | None
+    escalated_at: datetime | None
+    escalate_deadline: datetime | None
+    closed_at: datetime | None
+    cancel_reason: str | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class WorkOrderOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    order_no: str
+    event_id: int
+    elder_id: int
+    assignee_id: int | None
+    status: str
+    accepted_at: datetime | None
+    arrived_at: datetime | None
+    started_at: datetime | None
+    completed_at: datetime | None
+    result_note: str | None
+    cancel_reason: str | None
+    response_seconds: int | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class ReviewOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    event_id: int
+    reviewer_id: int
+    verdict: str
+    note: str | None
+    reviewed_at: datetime
+
+
+class EventDetailOut(EventOut):
+    voice_confirmation: VoiceConfirmationOut | None = None
+    alerts: list[AlertOut] = Field(default_factory=list)
+    work_order: WorkOrderOut | None = None
+    reviews: list[ReviewOut] = Field(default_factory=list)
+
+
+class VoiceResponseResult(BaseModel):
+    event: EventOut
+    alert: AlertOut | None = None
+
+
+class AcknowledgeResult(BaseModel):
+    alert: AlertOut
+    work_order: WorkOrderOut
+
+
+class DashboardOut(BaseModel):
+    events_total: int
+    events_by_status: dict[str, int]
+    reviewed_events: int
+    true_fall: int
+    false_alarm: int
+    false_alarm_rate: float | None
+    alerts_total: int
+    alerts_by_status: dict[str, int]
+    work_orders_total: int
+    work_orders_by_status: dict[str, int]
+    average_ack_seconds: float | None
+    average_complete_seconds: float | None

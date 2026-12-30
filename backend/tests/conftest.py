@@ -1,0 +1,64 @@
+"""后端测试夹具：内存 SQLite、数据库会话和 FastAPI 测试客户端。"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+BACKEND_ROOT = Path(__file__).resolve().parents[1]
+if str(BACKEND_ROOT) not in sys.path:
+    sys.path.insert(0, str(BACKEND_ROOT))
+
+from app import models  # noqa: E402
+from app.database import Base, get_db  # noqa: E402
+from app.main import app  # noqa: E402
+
+
+@pytest.fixture
+def db():
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(bind=engine)
+    session_factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    session = session_factory()
+    try:
+        yield session
+    finally:
+        session.close()
+        engine.dispose()
+
+
+@pytest.fixture
+def seeded(db):
+    family = models.User(username="family1", display_name="家属", role="FAMILY")
+    community = models.User(username="community1", display_name="社区人员", role="COMMUNITY")
+    admin = models.User(username="admin1", display_name="管理员", role="ADMIN")
+    elder = models.Elder(name="测试老人")
+    db.add_all([family, community, admin, elder])
+    db.commit()
+    for item in (family, community, admin, elder):
+        db.refresh(item)
+    return {"family": family, "community": community, "admin": admin, "elder": elder}
+
+
+@pytest.fixture
+def client(db):
+    def override_get_db():
+        yield db
+
+    app.dependency_overrides[get_db] = override_get_db
+    test_client = TestClient(app)
+    try:
+        yield test_client
+    finally:
+        test_client.close()
+        app.dependency_overrides.clear()
