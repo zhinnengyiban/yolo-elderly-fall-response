@@ -1,23 +1,35 @@
 #!/usr/bin/env python3
-"""离线视频检测工作进程：YOLO-Pose → 跌倒规则 → 保存截图 → 调用后端事件接口。
+"""跌倒检测工作进程：离线视频或实时摄像头/RTSP 流。
 
-用法示例（项目根目录）：
+离线模式（原有）：
     .venv\\Scripts\\python.exe scripts\\detection_worker.py ^
         --video ..\\ODPlatform\\data\\raw\\urfall\\fall-01-cam0.mp4 ^
-        --elder-id 1 --camera-id 1 --api-url http://127.0.0.1:8010
+        --elder-id 1 --camera-id 1 --api-url http://127.0.0.1:8010 ^
+        --api-username admin1 --api-password admin123
 
-当前只处理视频文件，实时摄像头流后续接入同一套规则和事件创建逻辑。
+流式模式（摄像头编号、RTSP/HTTP 地址或本地视频模拟流）：
+    .venv\\Scripts\\python.exe scripts\\detection_worker.py ^
+        --stream-source 0 --crop full ^
+        --elder-id 1 --camera-id 1 --api-url http://127.0.0.1:8010 ^
+        --api-username admin1 --api-password admin123
+
+流式模式对最近 15 秒的采样姿态做增量判定；确认报警后清空缓冲，并在冷却期内忽略重复报警。
+每次创建事件都带唯一幂等键，网络重试复用同一个键，后端不会重复创建事件。
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import sys
+import time
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import cv2
 import httpx
@@ -25,15 +37,22 @@ import httpx
 # 运行本脚本时 scripts/ 目录会在 sys.path 首位
 from fall_rule import RuleConfig, analyze_video_records
 from run_pose_inference import crop_frame, detection_rows
+from stream_rule import StreamAlarm, StreamAlarmTracker
 
 DEFAULT_WEIGHTS = "models/pretrained/yolo11n-pose.pt"
 DEFAULT_EVIDENCE_DIR = Path(__file__).resolve().parents[1] / "backend" / "data" / "evidence"
 DEFAULT_RULE_VERSION = "fall-rule-v1"
+STREAM_BUFFER_SECONDS = 15.0
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="离线视频跌倒检测并创建后端事件")
-    parser.add_argument("--video", required=True, type=Path, help="输入视频文件")
+    parser = argparse.ArgumentParser(description="跌倒检测工作进程：离线视频或实时摄像头/RTSP 流")
+    source_group = parser.add_mutually_exclusive_group(required=True)
+    source_group.add_argument("--video", type=Path, help="离线输入视频文件（整段分析）")
+    source_group.add_argument(
+        "--stream-source",
+        help="流式输入：摄像头编号（如 0）、RTSP/HTTP 地址，或本地视频文件（用于模拟流）",
+    )
     parser.add_argument("--elder-id", required=True, type=int, help="事件关联的老人档案 ID")
     parser.add_argument("--camera-id", type=int, default=None, help="摄像头 ID")
     parser.add_argument("--weights", default=DEFAULT_WEIGHTS, help="YOLO-Pose 权重")
@@ -43,7 +62,19 @@ def parse_args() -> argparse.Namespace:
         "--crop",
         choices=("right-half", "full"),
         default="right-half",
-        help="UR Fall cam0 默认裁右侧 RGB 半边",
+        help="UR Fall cam0 默认裁右侧 RGB 半边；普通摄像头通常用 full",
+    )
+    parser.add_argument(
+        "--cooldown-seconds",
+        type=float,
+        default=60.0,
+        help="流式模式确认报警后的冷却秒数，期间忽略重复跌倒报警，默认 60",
+    )
+    parser.add_argument(
+        "--reconnect-seconds",
+        type=float,
+        default=3.0,
+        help="流式实时源读取失败后的重连等待秒数，默认 3",
     )
     parser.add_argument(
         "--api-url",
@@ -58,9 +89,52 @@ def parse_args() -> argparse.Namespace:
         default=DEFAULT_EVIDENCE_DIR,
         help="报警截图保存目录",
     )
-    parser.add_argument("--save-jsonl", type=Path, default=None, help="可选：保存本次姿态推理 JSONL")
+    parser.add_argument("--save-jsonl", type=Path, default=None, help="可选：仅离线模式保存本次姿态推理 JSONL")
     parser.add_argument("--no-snapshot", action="store_true", help="不保存报警截图")
     return parser.parse_args()
+
+
+def validate_args(args: argparse.Namespace) -> int | None:
+    """检查参数；返回进程退出码，None 表示通过。"""
+    if args.video is not None and not args.video.is_file():
+        print(f"错误：视频不存在：{args.video}", file=sys.stderr)
+        return 1
+    if args.video is None and args.save_jsonl is not None:
+        print("错误：--save-jsonl 只支持离线 --video 模式", file=sys.stderr)
+        return 2
+    if args.stream_source is not None and not args.stream_source.strip():
+        print("错误：--stream-source 不能为空", file=sys.stderr)
+        return 2
+    if not Path(args.weights).is_file():
+        print(f"错误：模型权重不存在：{args.weights}", file=sys.stderr)
+        return 1
+    if args.stride <= 0:
+        print("错误：--stride 必须大于 0", file=sys.stderr)
+        return 2
+    if not math.isfinite(args.cooldown_seconds) or args.cooldown_seconds < 0:
+        print("错误：--cooldown-seconds 必须是非负有限数", file=sys.stderr)
+        return 2
+    if not math.isfinite(args.reconnect_seconds) or args.reconnect_seconds <= 0:
+        print("错误：--reconnect-seconds 必须是大于 0 的有限数", file=sys.stderr)
+        return 2
+    if args.api_url is not None:
+        if not args.api_username or not args.api_password:
+            print("错误：提供 --api-url 时必须同时提供 --api-username 和 --api-password", file=sys.stderr)
+            return 2
+        if not args.api_url.lower().startswith(("http://", "https://")):
+            print("错误：--api-url 必须以 http:// 或 https:// 开头", file=sys.stderr)
+            return 2
+    return None
+
+
+def load_model(args: argparse.Namespace) -> tuple[Any, str]:
+    """加载 YOLO-Pose 权重，返回模型和推理设备。"""
+    os.environ.setdefault("YOLO_CONFIG_DIR", str(DEFAULT_EVIDENCE_DIR.parent / ".ultralytics"))
+    import torch
+    from ultralytics import YOLO
+
+    device = "cuda:0" if torch.cuda.is_available() else "cpu"
+    return YOLO(str(args.weights)), device
 
 
 def collect_pose_records(
@@ -109,7 +183,7 @@ def collect_pose_records(
 
 
 def save_snapshot(video_path: Path, time_s: float, fps: float, crop: str, output_path: Path) -> bool:
-    """在报警时间附近读取一帧并保存裁剪后的 RGB 截图。"""
+    """离线模式：在报警时间附近读取一帧并保存裁剪后的 RGB 截图。"""
     if fps <= 0:
         return False
     capture = cv2.VideoCapture(str(video_path))
@@ -136,11 +210,13 @@ def build_event_payload(
     confidence: float | None,
     rule_version: str,
     snapshot_path: Path | None,
+    idempotency_key: str,
 ) -> dict[str, Any]:
     """构造调用 POST /api/v1/events 的请求体。"""
     return {
         "elder_id": elder_id,
         "camera_id": camera_id,
+        "idempotency_key": idempotency_key,
         "detected_at": datetime.now(timezone.utc).isoformat(),
         "model_confidence": confidence,
         "rule_version": rule_version,
@@ -149,26 +225,136 @@ def build_event_payload(
     }
 
 
-def main() -> int:
-    args = parse_args()
+def send_event(
+    args: argparse.Namespace,
+    payload: dict[str, Any],
+    *,
+    attempts: int = 1,
+    retry_delay_s: float = 1.0,
+) -> dict[str, Any] | None:
+    """登录后端并创建事件；失败时用同一个幂等键重试。"""
+    if args.api_url is None:
+        return None
+    base_url = args.api_url.rstrip("/")
+    for attempt in range(1, attempts + 1):
+        try:
+            with httpx.Client(base_url=base_url, timeout=15.0) as client:
+                login = client.post(
+                    "/api/v1/auth/login",
+                    json={"username": args.api_username, "password": args.api_password},
+                )
+                login.raise_for_status()
+                token = login.json()["access_token"]
+                response = client.post(
+                    "/api/v1/events",
+                    json=payload,
+                    headers={"Authorization": f"Bearer {token}"},
+                )
+                response.raise_for_status()
+                return response.json()
+        except httpx.HTTPError as exc:
+            detail = ""
+            response = getattr(exc, "response", None)
+            if response is not None:
+                detail = f"；响应：{response.text[:300]}"
+            print(
+                f"错误：创建后端事件失败（第 {attempt}/{attempts} 次）：{exc}{detail}",
+                file=sys.stderr,
+            )
+            if attempt < attempts:
+                time.sleep(retry_delay_s * attempt)
+    return None
+
+
+def parse_stream_source(value: str) -> int | str:
+    """把纯数字字符串解释为摄像头编号，其余保持为路径/URL。"""
+    text = value.strip()
+    return int(text) if text.isdigit() else text
+
+
+def is_live_source(source: int | str) -> bool:
+    """判断是否为持续实时源（摄像头编号或网络流）。"""
+    if isinstance(source, int):
+        return True
+    return str(source).lower().startswith(("rtsp://", "http://", "https://"))
+
+
+def safe_source_label(source: int | str) -> str:
+    """用于日志和截图文件名的安全来源标签，避免把 URL 里的账号口令带出来。"""
+    if isinstance(source, int):
+        return f"camera-{source}"
+    text = str(source)
+    parsed = urlsplit(text)
+    if parsed.scheme.lower() in {"rtsp", "http", "https"}:
+        host = parsed.hostname or "stream"
+        port = f"-{parsed.port}" if parsed.port else ""
+        label = f"{parsed.scheme.lower()}-{host}{port}"
+    else:
+        label = Path(text).stem or "stream"
+    safe = "".join(char if char.isalnum() or char in "-_." else "-" for char in label)
+    return safe.strip("-.") or "stream"
+
+
+def open_capture(source: int | str) -> cv2.VideoCapture:
+    """打开视频源并尽量减小缓冲。"""
+    capture = cv2.VideoCapture(source)
+    if capture.isOpened():
+        capture.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+    return capture
+
+
+def handle_stream_alarm(
+    args: argparse.Namespace,
+    alarm: StreamAlarm,
+    cropped_frame: Any,
+    detections: list[dict[str, Any]],
+    source_label: str,
+) -> bool:
+    """保存流式报警截图并创建后端事件，返回是否创建成功。"""
+    print(
+        f"结果：触发跌倒报警，流内时刻 {alarm.alarm_time_s:.2f} 秒"
+        f"（确认于 {alarm.confirmed_time_s:.2f} 秒），轨迹 {alarm.track_id}"
+    )
+    confidence = max(
+        (float(item.get("confidence", 0.0)) for item in detections),
+        default=None,
+    )
+    snapshot_path: Path | None = None
+    if not args.no_snapshot:
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+        snapshot_path = args.evidence_dir / f"{source_label}-{stamp}-{uuid.uuid4().hex[:6]}.jpg"
+        try:
+            args.evidence_dir.mkdir(parents=True, exist_ok=True)
+            saved = cv2.imwrite(str(snapshot_path), cropped_frame)
+        except Exception as exc:  # OpenCV 写入失败时继续报警，不让截图问题阻断事件
+            print(f"警告：证据截图保存异常：{exc}", file=sys.stderr)
+            saved = False
+        if saved:
+            print(f"证据截图：{snapshot_path}")
+        else:
+            print("警告：证据截图保存失败", file=sys.stderr)
+            snapshot_path = None
+
+    if args.api_url is None:
+        return False
+    payload = build_event_payload(
+        elder_id=args.elder_id,
+        camera_id=args.camera_id,
+        confidence=confidence,
+        rule_version=DEFAULT_RULE_VERSION,
+        snapshot_path=snapshot_path,
+        idempotency_key=uuid.uuid4().hex,
+    )
+    event = send_event(args, payload, attempts=3)
+    if event is None:
+        print("警告：后端事件创建失败，继续监听视频源", file=sys.stderr)
+        return False
+    print(f"后端事件已创建：id={event['id']} status={event['status']}")
+    return True
+
+
+def run_offline(args: argparse.Namespace, model: Any, device: str) -> int:
     video_path = args.video
-    if not video_path.is_file():
-        print(f"错误：视频不存在：{video_path}", file=sys.stderr)
-        return 1
-    weights = Path(args.weights)
-    if not weights.is_file():
-        print(f"错误：模型权重不存在：{weights}", file=sys.stderr)
-        return 1
-    if args.stride <= 0:
-        print("错误：--stride 必须大于 0", file=sys.stderr)
-        return 2
-
-    os.environ.setdefault("YOLO_CONFIG_DIR", str(DEFAULT_EVIDENCE_DIR.parent / ".ultralytics"))
-    import torch
-    from ultralytics import YOLO
-
-    device = "cuda:0" if torch.cuda.is_available() else "cpu"
-    model = YOLO(str(weights))
     print(f"处理视频：{video_path.name}（设备 {device}，每 {args.stride} 帧取 1 帧）")
     records, info = collect_pose_records(
         video_path, model, device, args.stride, args.conf, args.crop
@@ -211,37 +397,111 @@ def main() -> int:
     if args.api_url is None:
         print("未提供 --api-url，不创建后端事件")
         return 0
-    if not args.api_username or not args.api_password:
-        print("错误：提供 --api-url 时必须同时提供 --api-username 和 --api-password", file=sys.stderr)
-        return 2
     payload = build_event_payload(
         elder_id=args.elder_id,
         camera_id=args.camera_id,
         confidence=confidence,
         rule_version=DEFAULT_RULE_VERSION,
         snapshot_path=snapshot_path,
+        idempotency_key=uuid.uuid4().hex,
     )
-    try:
-        base_url = args.api_url.rstrip("/")
-        with httpx.Client(base_url=base_url, timeout=15.0) as client:
-            login = client.post(
-                "/api/v1/auth/login",
-                json={"username": args.api_username, "password": args.api_password},
-            )
-            login.raise_for_status()
-            token = login.json()["access_token"]
-            response = client.post(
-                "/api/v1/events",
-                json=payload,
-                headers={"Authorization": f"Bearer {token}"},
-            )
-            response.raise_for_status()
-    except httpx.HTTPError as exc:
-        print(f"错误：创建后端事件失败：{exc}", file=sys.stderr)
+    event = send_event(args, payload, attempts=2)
+    if event is None:
         return 1
-    event = response.json()
     print(f"后端事件已创建：id={event['id']} status={event['status']}")
     return 0
+
+
+def run_stream(args: argparse.Namespace, model: Any, device: str) -> int:
+    source = parse_stream_source(args.stream_source)
+    live = is_live_source(source)
+    label = safe_source_label(source)
+    capture = open_capture(source)
+    if not capture.isOpened():
+        capture.release()
+        print(f"错误：无法打开流式视频源：{label}", file=sys.stderr)
+        return 1
+
+    fps = float(capture.get(cv2.CAP_PROP_FPS) or 0.0)
+    if fps <= 0:
+        fps = 30.0
+    print(f"流式检测：{label}（{'实时源' if live else '文件模拟流'}，设备 {device}，每 {args.stride} 帧取 1 帧）")
+    print(f"冷却时间 {args.cooldown_seconds:g} 秒，缓冲窗口 {STREAM_BUFFER_SECONDS:g} 秒")
+    if args.api_url is None:
+        print("未提供 --api-url，仅检测不创建后端事件")
+
+    tracker: StreamAlarmTracker | None = None
+    frame_index = 0
+    processed_frames = 0
+    alarm_count = 0
+    reconnects = 0
+    started = time.monotonic()
+    try:
+        while True:
+            ok, frame = capture.read()
+            if not ok:
+                if not live:
+                    break
+                reconnects += 1
+                print(f"流读取失败，{args.reconnect_seconds:g} 秒后重连（第 {reconnects} 次）", file=sys.stderr)
+                capture.release()
+                time.sleep(args.reconnect_seconds)
+                capture = open_capture(source)
+                if not capture.isOpened():
+                    print("警告：重连后视频源仍不可用", file=sys.stderr)
+                continue
+
+            if frame_index % args.stride == 0:
+                if tracker is None:
+                    tracker = StreamAlarmTracker(
+                        RuleConfig(frame_height=float(frame.shape[0] or 240)),
+                        buffer_seconds=STREAM_BUFFER_SECONDS,
+                        cooldown_seconds=args.cooldown_seconds,
+                    )
+                cropped, _ = crop_frame(frame, args.crop)
+                result = model.predict(cropped, conf=args.conf, verbose=False, device=device)[0]
+                detections = detection_rows(result)
+                time_s = time.monotonic() - started if live else frame_index / fps
+                record = {
+                    "video": label,
+                    "frame_index": frame_index,
+                    "time_s": round(time_s, 4),
+                    "detections": detections,
+                }
+                processed_frames += 1
+                suppressed_before = tracker.suppressed_count
+                alarm = tracker.add_record(record)
+                if tracker.suppressed_count > suppressed_before:
+                    print(
+                        f"[{record['time_s']:.2f}s] 冷却期内忽略重复跌倒报警"
+                        f"（冷却 {args.cooldown_seconds:g} 秒）"
+                    )
+                if alarm is not None:
+                    alarm_count += 1
+                    handle_stream_alarm(args, alarm, cropped, detections, label)
+            frame_index += 1
+    except KeyboardInterrupt:
+        print("收到中断，停止流式检测")
+    finally:
+        capture.release()
+
+    print(
+        f"流式检测结束：处理 {processed_frames} 个采样帧，产生 {alarm_count} 次报警"
+        + (f"，重连 {reconnects} 次" if reconnects else "")
+    )
+    return 0
+
+
+def main() -> int:
+    args = parse_args()
+    args.evidence_dir = args.evidence_dir.resolve()
+    problem = validate_args(args)
+    if problem is not None:
+        return problem
+    model, device = load_model(args)
+    if args.video is not None:
+        return run_offline(args, model, device)
+    return run_stream(args, model, device)
 
 
 if __name__ == "__main__":

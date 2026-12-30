@@ -64,6 +64,8 @@ POST /api/v1/events/{id}/review         人工复核 TRUE_FALL/FALSE_ALARM
 GET  /api/v1/dashboard/summary          统计看板
 ```
 
+`POST /api/v1/events` 可带可选的 `idempotency_key`（最长 128 字符）：相同键重复提交返回同一事件，用于检测端网络重试去重。
+
 服务启动后会在进程内运行后台调度器：超过语音确认截止时间仍无应答时自动标记 `NO_RESPONSE` 并生成家属告警，家属超过接警时间仍未接警时自动升级社区。调度间隔和超时时间可用环境变量调整：
 
 ```powershell
@@ -85,4 +87,5 @@ $env:FALL_SCHEDULER_ENABLED = "1"            # 设为 0 可关闭
 ```
 
 详见 [检测工作进程与后端事件联动](../docs/detection-worker.md)。
+流式摄像头/RTSP 检测、冷却和幂等说明见 [实时摄像头/RTSP 流检测与事件去重](../docs/realtime-stream.md)。
 界面与鉴权说明见 [本地操作界面与登录鉴权](../docs/local-ui-auth.md)。

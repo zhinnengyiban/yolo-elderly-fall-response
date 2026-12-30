@@ -7,7 +7,15 @@ from datetime import datetime, timedelta
 import pytest
 from sqlalchemy import func, select
 
-from app.models import Alert, AlertLog, FallEvent, VoiceConfirmation, WorkOrder, WorkOrderLog
+from app.models import (
+    Alert,
+    AlertLog,
+    EventIdempotencyKey,
+    FallEvent,
+    VoiceConfirmation,
+    WorkOrder,
+    WorkOrderLog,
+)
 from app.schemas import EventCreate, ReviewIn, VoiceResponseIn
 from app.services.alerts import acknowledge_alert, escalate_overdue
 from app.services.common import ServiceError
@@ -249,6 +257,38 @@ def test_automatic_voice_timeout_and_family_escalation(db, seeded):
     result = run_timeout_scan(db, now=t0 + timedelta(seconds=120))
     assert result == {"voice_timeouts": 0, "alerts_escalated": 0}
     assert len(db.scalars(select(Alert).where(Alert.event_id == event.id)).all()) == 1
+
+
+def test_event_idempotency_key_reuses_event(client, seeded, db):
+    headers = _login(client, "admin1", "admin123")
+    payload = {
+        "elder_id": seeded["elder"].id,
+        "camera_id": 1,
+        "idempotency_key": "stream:demo:0001",
+        "model_confidence": 0.8,
+        "detected_at": "2026-12-30T10:00:00",
+    }
+    first = client.post("/api/v1/events", headers=headers, json=payload)
+    assert first.status_code == 201, first.text
+    second = client.post("/api/v1/events", headers=headers, json=payload)
+    assert second.status_code == 201, second.text
+    assert second.json()["id"] == first.json()["id"]
+
+    events = client.get("/api/v1/events", headers=headers).json()
+    assert len(events) == 1
+    db.expire_all()
+    assert db.scalar(select(func.count()).select_from(EventIdempotencyKey)) == 1
+    assert db.scalar(select(func.count()).select_from(VoiceConfirmation)) == 1
+
+    payload["idempotency_key"] = "stream:demo:0002"
+    third = client.post("/api/v1/events", headers=headers, json=payload)
+    assert third.status_code == 201
+    assert third.json()["id"] != first.json()["id"]
+    assert len(client.get("/api/v1/events", headers=headers).json()) == 2
+
+    payload["idempotency_key"] = "x" * 129
+    too_long = client.post("/api/v1/events", headers=headers, json=payload)
+    assert too_long.status_code == 422
 
 
 def test_auth_and_role_permissions(client, seeded):

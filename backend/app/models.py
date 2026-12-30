@@ -72,6 +72,16 @@ class FallEvent(Base):
     reviews: Mapped[list["EventReview"]] = relationship(back_populates="event", cascade="all, delete-orphan")
 
 
+class EventIdempotencyKey(Base):
+    """检测端幂等键：同一报警重试时复用已创建的事件。"""
+
+    __tablename__ = "event_idempotency_keys"
+
+    key: Mapped[str] = mapped_column(String(128), primary_key=True)
+    event_id: Mapped[int] = mapped_column(ForeignKey("fall_events.id"), unique=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
+
+
 class VoiceConfirmation(Base):
     __tablename__ = "voice_confirmations"
 

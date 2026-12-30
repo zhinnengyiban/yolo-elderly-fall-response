@@ -5,10 +5,19 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import VOICE_RESPONSE_TIMEOUT_SECONDS
-from app.models import Alert, Elder, EventReview, FallEvent, VoiceConfirmation, WorkOrder
+from app.models import (
+    Alert,
+    Elder,
+    EventIdempotencyKey,
+    EventReview,
+    FallEvent,
+    VoiceConfirmation,
+    WorkOrder,
+)
 from app.schemas import EventCreate, VoiceResponseIn
 from app.services.alerts import create_alert_for_event
 from app.services.common import ServiceError, require_event, resolve_now
@@ -18,6 +27,13 @@ from app.timeutils import to_naive_utc
 def create_event(db: Session, payload: EventCreate, now: datetime | None = None) -> FallEvent:
     """创建疑似跌倒事件，同时发起语音确认。"""
     timestamp = resolve_now(now)
+    idempotency_key = payload.idempotency_key
+    if idempotency_key is not None:
+        existing = db.get(EventIdempotencyKey, idempotency_key)
+        if existing is not None:
+            event = db.get(FallEvent, existing.event_id)
+            if event is not None:
+                return event
     elder = db.get(Elder, payload.elder_id)
     if elder is None or not elder.is_active:
         raise ServiceError(f"老人档案 {payload.elder_id} 不存在或已停用", 404, "ELDER_NOT_FOUND")
@@ -47,7 +63,26 @@ def create_event(db: Session, payload: EventCreate, now: datetime | None = None)
             created_at=timestamp,
         )
     )
-    db.commit()
+    if idempotency_key is not None:
+        db.add(
+            EventIdempotencyKey(
+                key=idempotency_key,
+                event_id=event.id,
+                created_at=timestamp,
+            )
+        )
+    try:
+        db.commit()
+    except IntegrityError:
+        # 两个请求同时使用同一个幂等键时，后提交者回滚并返回先创建的事件。
+        db.rollback()
+        if idempotency_key is not None:
+            existing = db.get(EventIdempotencyKey, idempotency_key)
+            if existing is not None:
+                event = db.get(FallEvent, existing.event_id)
+                if event is not None:
+                    return event
+        raise
     db.refresh(event)
     return event
 

@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 class EventCreate(BaseModel):
     elder_id: int
     camera_id: int | None = None
+    idempotency_key: str | None = Field(default=None, min_length=1, max_length=128)
     detected_at: datetime | None = None
     model_confidence: float | None = Field(default=None, ge=0.0, le=1.0)
     torso_angle: float | None = None

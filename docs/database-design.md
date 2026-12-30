@@ -4,6 +4,8 @@
 
 第一版使用 SQLite，开启外键约束和 WAL 模式，便于本地部署和备份。表结构不依赖 SQLite 独有语法，后续可迁移到 MySQL。
 
+> 实现说明（当前原型）：已实现 `users`、`elders`、`fall_events`、`voice_confirmations`、`alerts`、`alert_logs`、`work_orders`、`work_order_logs`、`event_reviews` 和检测端幂等表 `event_idempotency_keys`；`contacts`、`cameras`、`detection_sessions`、`elder_guardians`、`system_configs` 仍未实现。本文其余内容保留为完整设计目标。
+
 总体约定：
 
 - 主键统一使用自增整数 `id`；
@@ -32,6 +34,7 @@ erDiagram
     WORK_ORDERS ||--o{ WORK_ORDER_LOGS : "状态日志"
     USERS ||--o{ ALERTS : "接警"
     USERS ||--o{ WORK_ORDERS : "处理"
+    FALL_EVENTS ||--o| EVENT_IDEMPOTENCY_KEYS : "幂等键"
 ```
 
 ## 3. 表结构
@@ -42,7 +45,7 @@ erDiagram
 |---|---|---|---|
 | id | INTEGER | PK | 主键 |
 | username | TEXT | NOT NULL, UNIQUE | 登录名 |
-| password_hash | TEXT | NOT NULL | Bcrypt 密码哈希 |
+| password_hash | TEXT | NOT NULL | 密码哈希（当前实现为 PBKDF2-HMAC-SHA256；早期设计曾使用 Bcrypt） |
 | display_name | TEXT | NOT NULL | 显示名称 |
 | role | TEXT | NOT NULL | ADMIN/FAMILY/COMMUNITY |
 | phone | TEXT | NULL | 联系电话 |
@@ -274,6 +277,18 @@ media.retention_days            媒体保存天数
 
 阈值以配置表为准，修改需记录操作人和修改前后值。
 
+### 3.15 event_idempotency_keys 事件幂等表（原型新增）
+
+用于检测端创建事件时的网络重试去重。
+
+| 字段 | 类型 | 约束 | 说明 |
+|---|---|---|---|
+| key | TEXT | PK | 检测端生成的幂等键，最长 128 字符 |
+| event_id | INTEGER | NOT NULL, UNIQUE, FK fall_events(id) | 对应事件 |
+| created_at | DATETIME | NOT NULL | 创建时间 |
+
+相同 `key` 再次提交时返回已经关联的事件；该表不改变事件状态机，也不替代按摄像头/老人的时间窗去重。
+
 ## 4. 关键约束
 
 1. `fall_events.status` 只能按状态机流转，不能出现 `DOWNGRADED` 后再次进入 `ALARMING`。
@@ -310,6 +325,7 @@ work_orders(assignee_id, status)
 voice_confirmations(event_id)          UNIQUE
 system_configs(config_key)             UNIQUE
 work_orders(order_no)                  UNIQUE
+event_idempotency_keys(event_id)       UNIQUE
 ```
 
 所有外键开启 `ON DELETE RESTRICT`，防止误删老人或事件导致历史数据断链。

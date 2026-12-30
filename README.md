@@ -27,13 +27,13 @@
 | [跌倒规则原型与事件级评估](docs/fall-rule-eval.md) | 头部骤降、横向姿态、持续确认规则、阈值对比与探索性结果 |
 | [后端告警处置闭环原型](docs/backend-prototype.md) | SQLite 表、事件/告警/工单状态机、后台超时调度、REST 接口与测试结果 |
 | [检测工作进程与后端联动](docs/detection-worker.md) | 视频检测 → 报警截图 → HTTP 创建事件，以及使用参数 |
+| [实时摄像头/RTSP 流检测与事件去重](docs/realtime-stream.md) | 流式输入、滚动缓冲、冷却、重连、幂等键与验证结果 |
 | [本地操作界面与登录鉴权](docs/local-ui-auth.md) | JWT 登录、角色权限、单页界面功能与运行验证 |
 
 ## 目录结构
 
 ```text
-backend/      FastAPI 业务后端与检测模块（待实现）
-frontend/     Vue 3 前端（待实现）
+backend/      FastAPI 业务后端、SQLite 与原生单页操作界面
 configs/      配置模板
 scripts/      数据集校验与划分脚本
 docs/         设计文档
@@ -72,6 +72,13 @@ python scripts/detection_worker.py \
     --elder-id 1 --camera-id 1 --api-url http://127.0.0.1:8010 \
     --api-username admin1 --api-password admin123
 
+# 流式检测（本地视频模拟流；摄像头/RTSP 用法见 docs/realtime-stream.md）
+python scripts/detection_worker.py \
+    --stream-source ../ODPlatform/data/raw/urfall/fall-01-cam0.mp4 \
+    --elder-id 1 --camera-id 1 --cooldown-seconds 60 \
+    --api-url http://127.0.0.1:8010 \
+    --api-username admin1 --api-password admin123
+
 # 初始化后端演示数据并运行接口测试
 python scripts/seed_backend_demo.py
 python -m pytest backend/tests -q
@@ -79,14 +86,14 @@ python -m pytest backend/tests -q
 
 后端服务启动方式见 [backend/README.md](backend/README.md)，接口文档在本地启动后的 `/docs`。
 
-脚本只依赖 Python 标准库，无需安装 ultralytics 或 opencv。
+数据校验与划分脚本只依赖 Python 标准库；姿态推理、规则评估和检测工作进程依赖项目 `.venv` 中的 ultralytics、opencv、httpx 等。
 
 ## 技术路线
 
 - 检测框架：YOLO-Pose（Ultralytics）
 - 视频处理：OpenCV
 - 后端：Python 3.11+ / FastAPI / SQLAlchemy
-- 前端：Vue 3 + TypeScript
+- 前端：当前为 FastAPI 托管的原生 HTML/CSS/JS 单页；Vue 3 是早期设计预案，尚未实现
 - 数据库：SQLite（第一版），保留迁移 MySQL 的可能
 
 ## 隐私与安全
