@@ -13,6 +13,12 @@
         --elder-id 1 --camera-id 1 --api-url http://127.0.0.1:8010 ^
         --api-username admin1 --api-password admin123
 
+按摄像头档案运行（自动解析所属老人和视频源，并同步在线状态）：
+    .venv\\Scripts\\python.exe scripts\\detection_worker.py ^
+        --camera-id 1 --crop full ^
+        --api-url http://127.0.0.1:8010 ^
+        --api-username admin1 --api-password admin123
+
 流式模式对最近 15 秒的采样姿态做增量判定；确认报警后清空缓冲，并在冷却期内忽略重复报警。
 每次创建事件都带唯一幂等键，网络重试复用同一个键，后端不会重复创建事件。
 """
@@ -21,7 +27,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
 import os
 import sys
 import time
@@ -38,6 +43,7 @@ import httpx
 from fall_rule import RuleConfig, analyze_video_records
 from run_pose_inference import crop_frame, detection_rows
 from stream_rule import StreamAlarm, StreamAlarmTracker
+from worker_config import apply_camera_profile, should_fetch_camera_profile, validate_args
 
 DEFAULT_WEIGHTS = "models/pretrained/yolo11n-pose.pt"
 DEFAULT_EVIDENCE_DIR = Path(__file__).resolve().parents[1] / "backend" / "data" / "evidence"
@@ -47,14 +53,24 @@ STREAM_BUFFER_SECONDS = 15.0
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="跌倒检测工作进程：离线视频或实时摄像头/RTSP 流")
-    source_group = parser.add_mutually_exclusive_group(required=True)
+    source_group = parser.add_mutually_exclusive_group(required=False)
     source_group.add_argument("--video", type=Path, help="离线输入视频文件（整段分析）")
     source_group.add_argument(
         "--stream-source",
-        help="流式输入：摄像头编号（如 0）、RTSP/HTTP 地址，或本地视频文件（用于模拟流）",
+        help="流式输入：摄像头编号（如 0）、RTSP/HTTP 地址，或本地视频文件；用 --camera-id 时可省略",
     )
-    parser.add_argument("--elder-id", required=True, type=int, help="事件关联的老人档案 ID")
-    parser.add_argument("--camera-id", type=int, default=None, help="摄像头 ID")
+    parser.add_argument(
+        "--elder-id",
+        type=int,
+        default=None,
+        help="事件关联的老人档案 ID；流式模式可用 --camera-id 从摄像头档案解析",
+    )
+    parser.add_argument(
+        "--camera-id",
+        type=int,
+        default=None,
+        help="摄像头档案 ID；流式模式提供 --api-url 时读取老人/视频源并同步在线状态",
+    )
     parser.add_argument("--weights", default=DEFAULT_WEIGHTS, help="YOLO-Pose 权重")
     parser.add_argument("--stride", type=int, default=3, help="每多少帧处理一次，默认 3")
     parser.add_argument("--conf", type=float, default=0.15, help="人体检测置信度阈值，默认 0.15")
@@ -92,39 +108,6 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--save-jsonl", type=Path, default=None, help="可选：仅离线模式保存本次姿态推理 JSONL")
     parser.add_argument("--no-snapshot", action="store_true", help="不保存报警截图")
     return parser.parse_args()
-
-
-def validate_args(args: argparse.Namespace) -> int | None:
-    """检查参数；返回进程退出码，None 表示通过。"""
-    if args.video is not None and not args.video.is_file():
-        print(f"错误：视频不存在：{args.video}", file=sys.stderr)
-        return 1
-    if args.video is None and args.save_jsonl is not None:
-        print("错误：--save-jsonl 只支持离线 --video 模式", file=sys.stderr)
-        return 2
-    if args.stream_source is not None and not args.stream_source.strip():
-        print("错误：--stream-source 不能为空", file=sys.stderr)
-        return 2
-    if not Path(args.weights).is_file():
-        print(f"错误：模型权重不存在：{args.weights}", file=sys.stderr)
-        return 1
-    if args.stride <= 0:
-        print("错误：--stride 必须大于 0", file=sys.stderr)
-        return 2
-    if not math.isfinite(args.cooldown_seconds) or args.cooldown_seconds < 0:
-        print("错误：--cooldown-seconds 必须是非负有限数", file=sys.stderr)
-        return 2
-    if not math.isfinite(args.reconnect_seconds) or args.reconnect_seconds <= 0:
-        print("错误：--reconnect-seconds 必须是大于 0 的有限数", file=sys.stderr)
-        return 2
-    if args.api_url is not None:
-        if not args.api_username or not args.api_password:
-            print("错误：提供 --api-url 时必须同时提供 --api-username 和 --api-password", file=sys.stderr)
-            return 2
-        if not args.api_url.lower().startswith(("http://", "https://")):
-            print("错误：--api-url 必须以 http:// 或 https:// 开头", file=sys.stderr)
-            return 2
-    return None
 
 
 def load_model(args: argparse.Namespace) -> tuple[Any, str]:
@@ -225,6 +208,72 @@ def build_event_payload(
     }
 
 
+def backend_login(client: httpx.Client, args: argparse.Namespace) -> str:
+    """使用管理员账号换取后端访问令牌。"""
+    response = client.post(
+        "/api/v1/auth/login",
+        json={"username": args.api_username, "password": args.api_password},
+    )
+    response.raise_for_status()
+    return str(response.json()["access_token"])
+
+
+def http_error_detail(exc: httpx.HTTPError) -> str:
+    """提取 HTTP 错误响应前 300 字，便于排查参数和权限问题。"""
+    response = getattr(exc, "response", None)
+    return f"；响应：{response.text[:300]}" if response is not None else ""
+
+
+def fetch_camera_profile(args: argparse.Namespace) -> dict[str, Any] | None:
+    """登录后端并读取指定摄像头档案（管理员可获得 stream_url）。"""
+    if args.api_url is None:
+        print("错误：读取摄像头档案需要 --api-url", file=sys.stderr)
+        return None
+    try:
+        with httpx.Client(base_url=args.api_url.rstrip("/"), timeout=15.0) as client:
+            token = backend_login(client, args)
+            response = client.get(
+                "/api/v1/cameras",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+            response.raise_for_status()
+            cameras = response.json()
+    except httpx.HTTPError as exc:
+        print(
+            f"错误：读取摄像头档案失败：{exc}{http_error_detail(exc)}",
+            file=sys.stderr,
+        )
+        return None
+    for camera in cameras:
+        if isinstance(camera, dict) and camera.get("id") == args.camera_id:
+            return camera
+    print(f"错误：摄像头档案 {args.camera_id} 不存在", file=sys.stderr)
+    return None
+
+
+def update_camera_status(args: argparse.Namespace, status: str) -> bool:
+    """更新摄像头档案的在线状态；失败只警告，不中断检测。"""
+    if args.api_url is None or args.camera_id is None:
+        return False
+    try:
+        with httpx.Client(base_url=args.api_url.rstrip("/"), timeout=15.0) as client:
+            token = backend_login(client, args)
+            response = client.patch(
+                f"/api/v1/cameras/{args.camera_id}",
+                json={"status": status},
+                headers={"Authorization": f"Bearer {token}"},
+            )
+            response.raise_for_status()
+    except httpx.HTTPError as exc:
+        print(
+            f"警告：更新摄像头状态为 {status} 失败：{exc}{http_error_detail(exc)}",
+            file=sys.stderr,
+        )
+        return False
+    print(f"摄像头档案 {args.camera_id} 状态：{status}")
+    return True
+
+
 def send_event(
     args: argparse.Namespace,
     payload: dict[str, Any],
@@ -239,12 +288,7 @@ def send_event(
     for attempt in range(1, attempts + 1):
         try:
             with httpx.Client(base_url=base_url, timeout=15.0) as client:
-                login = client.post(
-                    "/api/v1/auth/login",
-                    json={"username": args.api_username, "password": args.api_password},
-                )
-                login.raise_for_status()
-                token = login.json()["access_token"]
+                token = backend_login(client, args)
                 response = client.post(
                     "/api/v1/events",
                     json=payload,
@@ -253,12 +297,8 @@ def send_event(
                 response.raise_for_status()
                 return response.json()
         except httpx.HTTPError as exc:
-            detail = ""
-            response = getattr(exc, "response", None)
-            if response is not None:
-                detail = f"；响应：{response.text[:300]}"
             print(
-                f"错误：创建后端事件失败（第 {attempt}/{attempts} 次）：{exc}{detail}",
+                f"错误：创建后端事件失败（第 {attempt}/{attempts} 次）：{exc}{http_error_detail(exc)}",
                 file=sys.stderr,
             )
             if attempt < attempts:
@@ -429,6 +469,9 @@ def run_stream(args: argparse.Namespace, model: Any, device: str) -> int:
     print(f"冷却时间 {args.cooldown_seconds:g} 秒，缓冲窗口 {STREAM_BUFFER_SECONDS:g} 秒")
     if args.api_url is None:
         print("未提供 --api-url，仅检测不创建后端事件")
+    camera_profile = getattr(args, "camera_profile", None)
+    if camera_profile is not None:
+        update_camera_status(args, "ONLINE")
 
     tracker: StreamAlarmTracker | None = None
     frame_index = 0
@@ -484,6 +527,8 @@ def run_stream(args: argparse.Namespace, model: Any, device: str) -> int:
         print("收到中断，停止流式检测")
     finally:
         capture.release()
+        if camera_profile is not None:
+            update_camera_status(args, "OFFLINE")
 
     print(
         f"流式检测结束：处理 {processed_frames} 个采样帧，产生 {alarm_count} 次报警"
@@ -495,9 +540,23 @@ def run_stream(args: argparse.Namespace, model: Any, device: str) -> int:
 def main() -> int:
     args = parse_args()
     args.evidence_dir = args.evidence_dir.resolve()
+    args.camera_profile = None
     problem = validate_args(args)
     if problem is not None:
         return problem
+    if should_fetch_camera_profile(args):
+        profile = fetch_camera_profile(args)
+        if profile is None:
+            return 1
+        if not apply_camera_profile(args, profile):
+            return 1
+        args.camera_profile = profile
+    if args.video is None and (args.elder_id is None or not args.stream_source):
+        print(
+            "错误：无法确定所属老人或流地址，请检查 --camera-id/--elder-id/--stream-source",
+            file=sys.stderr,
+        )
+        return 2
     model, device = load_model(args)
     if args.video is not None:
         return run_offline(args, model, device)

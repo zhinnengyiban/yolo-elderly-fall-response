@@ -100,6 +100,8 @@ http://127.0.0.1:8010/
   --api-username admin1 --api-password admin123
 ```
 
+若摄像头档案已经维护所属老人和视频源，流式模式可直接用 `--camera-id 1` 代替 `--elder-id` 和 `--stream-source`，工作进程会通过此接口读取档案并同步在线状态；详见 [检测工作进程](detection-worker.md)。
+
 ## 5. 验证结果
 
 - 后端测试：**10 项通过**（新增摄像头与监护关系管理、家属数据隔离测试）

@@ -2,10 +2,11 @@
 
 ## 1. 作用
 
-[detection_worker.py](<C:/Users/LENOVO/Documents/deepseek-harness/default-workspace/yolo-elderly-fall-response/scripts/detection_worker.py>) 把“视频检测 → 跌倒规则 → 证据截图 → 后端事件”串起来。支持两种输入：
+[detection_worker.py](<C:/Users/LENOVO/Documents/deepseek-harness/default-workspace/yolo-elderly-fall-response/scripts/detection_worker.py>) 把“视频检测 → 跌倒规则 → 证据截图 → 后端事件”串起来。支持三种运行方式：
 
 - `--video`：离线视频文件，整段读取后分析；本文默认介绍该模式；
 - `--stream-source`：摄像头、RTSP/HTTP 流或本地视频模拟流，持续处理并带冷却和幂等；见 [实时摄像头/RTSP 流检测与事件去重](realtime-stream.md)。
+- `--camera-id` + `--api-url`（流式模式）：从后端摄像头档案自动读取所属老人和视频源，并在启动/退出时更新摄像头在线状态。
 
 ```text
 视频文件
@@ -37,14 +38,32 @@
   --api-username admin1 --api-password admin123
 ```
 
+按摄像头档案运行（流式模式推荐，命令中不再重复填写老人和流地址）：
+
+```powershell
+.venv\Scripts\python.exe scripts\detection_worker.py `
+  --camera-id 1 --crop full `
+  --api-url http://127.0.0.1:8010 `
+  --api-username admin1 --api-password admin123
+```
+
+流式模式下同时提供 `--camera-id` 和 `--api-url` 时，工作进程会登录后端读取摄像头档案：
+
+- 所属 `elder_id` 由摄像头档案提供；如果同时传入 `--elder-id` 且与档案不一致，进程拒绝启动；
+- 档案中 `stream_url` 作为视频源；如果显式传入 `--stream-source`，命令行视频源优先，方便本地调试；
+- 停用（`DISABLED`）或未配置视频源的摄像头档案会拒绝启动；
+- 读取到档案视频源并打开后，摄像头状态更新为 `ONLINE`，流式循环结束或收到中断时更新为 `OFFLINE`。
+
+没有提供 `--api-url` 时，`--camera-id` 只作为事件关联元数据，此时仍必须显式提供 `--elder-id` 和 `--stream-source`。旧的离线命令和显式流式命令保持兼容。
+
 可用参数：
 
 | 参数 | 说明 |
 |---|---|
 | `--video` | 离线输入视频文件（整段分析） |
-| `--stream-source` | 流式输入：摄像头编号、RTSP/HTTP 地址或本地视频（与 `--video` 二选一） |
-| `--elder-id` | 事件关联的老人档案 ID |
-| `--camera-id` | 摄像头 ID（可选） |
+| `--stream-source` | 流式输入：摄像头编号、RTSP/HTTP 地址或本地视频（与 `--video` 二选一）；用摄像头档案时可省略 |
+| `--elder-id` | 事件关联的老人档案 ID；离线必填，流式可由摄像头档案解析 |
+| `--camera-id` | 摄像头档案 ID；流式模式有 `--api-url` 时解析所属老人/视频源并同步在线状态 |
 | `--weights` | YOLO-Pose 权重，默认 `models/pretrained/yolo11n-pose.pt` |
 | `--stride` | 每多少帧处理一次，默认 3 |
 | `--conf` | 姿态检测置信度，默认 0.15 |
@@ -77,6 +96,13 @@
 
 验证使用临时 SQLite 数据库，验证后临时服务已停止；本地默认演示数据库未被该集成测试污染。
 
+按摄像头档案运行的真实后端验证：
+
+- 将摄像头 1 的 `stream_url` 指向 `fall-01` 三遍拼接的模拟流，命令只传 `--camera-id 1` 和管理员登录信息；
+- 工作进程读取到所属老人 1 和档案视频源，状态从 `OFFLINE` 变为 `ONLINE`，结束后回到 `OFFLINE`；
+- 生成 160 个采样帧，4.50 秒触发 1 次报警，冷却期内抑制另外两次循环报警，最终创建事件 1，`elder_id=1`、`camera_id=1`；
+- 传入与档案不一致的 `--elder-id 2` 返回错误并拒绝启动；将摄像头 2 设为 `DISABLED` 后也拒绝启动。
+
 ## 4. 当前限制
 
 1. 离线模式重复运行同一段视频会再次创建事件；每次运行只对本次报警的 HTTP 重试使用幂等键，没有跨运行去重。流式模式的冷却和幂等见 [实时流检测文档](realtime-stream.md)。
@@ -85,11 +111,12 @@
 4. `detected_at` 使用创建事件时的当前时间；事件在视频内的报警时刻只用于日志输出，尚未保存到数据库字段（`still_duration_ms` 目前固定为 800）。
 5. 当前没有实时语音询问，事件创建后仍需由前端/设备提交 `voice-response`。
 6. 工作进程使用管理员账号登录后调用接口；正式部署应使用专用系统账号并通过环境变量提供凭据，同时启用 HTTPS。
+7. 摄像头在线状态只在流式进程正常启动、结束或收到中断时更新，没有设备心跳；进程被强制终止时可能残留 `ONLINE`，目前也没有检测会话/心跳表。
 
 ## 5. 下一步
 
 1. 用真实摄像头/RTSP 设备验证流式模式，并记录长期运行的延迟、内存和重连表现；
-2. 设计跨进程的冷却状态持久化和摄像头-老人绑定；
+2. 设计跨进程的冷却状态持久化、摄像头心跳和异常退出状态恢复；
 3. 保存报警前后视频片段，并在截图中绘制目标框/关键点；
 4. 接入真实语音询问/识别和短信、微信或电话通知；
-5. 让工作进程读取摄像头点位档案，并补账号、老人和联系人管理界面。
+5. 补账号、老人和联系人管理界面。

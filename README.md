@@ -80,6 +80,11 @@ python scripts/detection_worker.py \
     --api-url http://127.0.0.1:8010 \
     --api-username admin1 --api-password admin123
 
+# 按摄像头档案运行（自动解析所属老人和视频源，并同步在线状态）
+python scripts/detection_worker.py \
+    --camera-id 1 --api-url http://127.0.0.1:8010 \
+    --api-username admin1 --api-password admin123
+
 # 初始化后端演示数据并运行接口测试
 python scripts/seed_backend_demo.py
 python -m pytest backend/tests -q
