@@ -50,6 +50,25 @@ uv run odp fall inspect urfall --frames 12
 
 另已下载官方逐帧标签到 `data/raw/urfall/labels/`，统计与注意事项见 [数据来源登记](data-sources.md)。这一步只完成体检、预览和标注依据整理，尚未生成最终事件真值表。
 
+## 3. 事件清单初稿
+
+新增命令：
+
+```powershell
+uv run odp fall manifest urfall
+```
+
+本次运行结果：
+
+- 运行引用：`urfall/manifest/20261229-195804-a445`
+- 初稿：`runs/urfall/manifest/20261229-195804-a445/manifest.draft.csv`
+- 共 70 段：FALL 30、LIE_DOWN 16、ADL 24
+- 已通过 `scripts/check_dataset.py events` 校验（必填列、时间区间、片段存在）
+
+时间换算：官方 1 起算帧号按 `(帧号 - 1) / fps` 换算成秒；FALL 的 `start_s` 取首个标签 `0`，`fall_time_s` 取首个标签 `1`，`end_s` 取视频时长；LIE_DOWN 的 `start_s`～`end_s` 覆盖标签 `0/1` 的连续区间。该初稿必须在预览图上抽查后才能作为最终真值。
+
+官方页面未给出每段受试者身份，初稿统一写 `subject=URFall`、`scene=URFall-room`。因此 UR Fall 全量只有一个分组，**不能按人员拆出独立的训练集和测试集**；它更适合作为事件级的外部评测集，训练需要另找带身份/场景分组的数据。
+
 原始视频只读，仍放在 `data/raw/urfall/`；该目录不进 Git。所有平台新增依赖通过 `uv add` 声明，当前新增了 `opencv-python-headless` 和 `numpy`。
 
 ## 3. 采用的项目路线

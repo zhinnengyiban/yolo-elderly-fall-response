@@ -23,7 +23,7 @@ KP_COUNT = 17
 LABEL_FIELDS = 1 + 4 + KP_COUNT * 3
 SPLITS = ("train", "val", "test")
 
-EVENT_LABELS = {"FALL", "SIT", "BEND", "LIE_DOWN", "SQUAT", "WALK", "STAND"}
+EVENT_LABELS = {"FALL", "SIT", "BEND", "LIE_DOWN", "SQUAT", "WALK", "STAND", "ADL"}
 EVENT_REQUIRED_COLUMNS = (
     "clip_id",
     "file",
