@@ -42,7 +42,7 @@ uv pip install --python .venv\Scripts\python.exe `
 
 管理员登录后可在顶部“档案管理”页维护摄像头点位和监护关系；家属和社区账号不显示该页。
 
-> 当前已有登录、JWT 角色鉴权和家属按监护关系的数据范围，但仍只适合本机演示；正式部署必须设置 `FALL_JWT_SECRET` 并启用 HTTPS。社区辖区范围和账号管理功能尚未实现。
+> 当前已有登录、JWT 角色鉴权、家属按监护关系的数据范围和基础账号/老人/联系人接口，但仍只适合本机演示；正式部署必须设置 `FALL_JWT_SECRET` 并启用 HTTPS。社区辖区范围、账号安全增强和对应管理页面尚未实现。
 
 ## 测试
 
@@ -81,6 +81,20 @@ DELETE /api/v1/elders/{id}/guardians/{user_id} 管理员移除监护关系
 ```
 
 家属账号只能访问 `elder_guardians` 中绑定的老人数据；事件、截图、告警接警、工单、复核和看板都会按该范围过滤。摄像头 `stream_url` 只对管理员返回。详见 [摄像头点位、监护关系与数据级权限](../docs/cameras-and-permissions.md)。
+
+账号、老人和紧急联系人的基础管理接口（均仅 ADMIN）：
+
+```text
+POST   /api/v1/users                            创建账号
+PATCH  /api/v1/users/{id}                       修改显示名称、角色、电话、密码、启用状态
+POST   /api/v1/elders                           创建老人档案
+PATCH  /api/v1/elders/{id}                      修改老人档案或停用
+GET    /api/v1/elders/{id}/contacts             查看联系人
+POST   /api/v1/elders/{id}/contacts             新增联系人
+PATCH  /api/v1/contacts/{id}                    修改联系人、优先级或停用
+```
+
+新创建的 FAMILY 账号需要管理员通过监护关系绑定老人后才能访问数据；联系人目前只保存配置。详见 [账号、老人档案与紧急联系人管理](../docs/profile-management.md)。
 
 服务启动后会在进程内运行后台调度器：超过语音确认截止时间仍无应答时自动标记 `NO_RESPONSE` 并生成家属告警，家属超过接警时间仍未接警时自动升级社区。调度间隔和超时时间可用环境变量调整：
 

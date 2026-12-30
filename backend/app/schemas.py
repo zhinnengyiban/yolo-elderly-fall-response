@@ -34,7 +34,24 @@ class UserOut(BaseModel):
     username: str
     display_name: str
     role: str
+    phone: str | None = None
     is_active: int
+
+
+class UserCreate(BaseModel):
+    username: str = Field(min_length=3, max_length=32, pattern=r"^[A-Za-z0-9_.-]+$")
+    display_name: str = Field(min_length=1, max_length=64)
+    role: Literal["ADMIN", "FAMILY", "COMMUNITY"]
+    password: str = Field(min_length=6, max_length=128)
+    phone: str | None = Field(default=None, max_length=32)
+
+
+class UserUpdate(BaseModel):
+    display_name: str | None = Field(default=None, min_length=1, max_length=64)
+    role: Literal["ADMIN", "FAMILY", "COMMUNITY"] | None = None
+    password: str | None = Field(default=None, min_length=6, max_length=128)
+    phone: str | None = Field(default=None, max_length=32)
+    is_active: int | None = Field(default=None, ge=0, le=1)
 
 
 class ElderOut(BaseModel):
@@ -46,6 +63,21 @@ class ElderOut(BaseModel):
     address: str | None
     living_type: str | None
     is_active: int
+
+
+class ElderCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=64)
+    gender: Literal["MALE", "FEMALE", "UNKNOWN"] | None = None
+    address: str | None = Field(default=None, max_length=255)
+    living_type: Literal["ALONE", "FAMILY", "COMMUNITY"] | None = None
+
+
+class ElderUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=64)
+    gender: Literal["MALE", "FEMALE", "UNKNOWN"] | None = None
+    address: str | None = Field(default=None, max_length=255)
+    living_type: Literal["ALONE", "FAMILY", "COMMUNITY"] | None = None
+    is_active: int | None = Field(default=None, ge=0, le=1)
 
 
 class CameraCreate(BaseModel):
@@ -81,6 +113,38 @@ class CameraOut(BaseModel):
     status: str
     created_at: datetime
     updated_at: datetime
+
+
+class ContactCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=64)
+    phone: str = Field(min_length=5, max_length=32)
+    relation: str | None = Field(default=None, max_length=32)
+    priority: int = Field(default=1, ge=1, le=99)
+    notify_channel: Literal["IN_APP", "SMS", "PHONE"] = "IN_APP"
+    is_active: int = Field(default=1, ge=0, le=1)
+
+
+class ContactUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=64)
+    phone: str | None = Field(default=None, min_length=5, max_length=32)
+    relation: str | None = Field(default=None, max_length=32)
+    priority: int | None = Field(default=None, ge=1, le=99)
+    notify_channel: Literal["IN_APP", "SMS", "PHONE"] | None = None
+    is_active: int | None = Field(default=None, ge=0, le=1)
+
+
+class ContactOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    elder_id: int
+    name: str
+    phone: str
+    relation: str | None
+    priority: int
+    notify_channel: str
+    is_active: int
+    created_at: datetime
 
 
 class GuardianCreate(BaseModel):

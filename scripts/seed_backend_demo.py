@@ -19,7 +19,7 @@ if str(ROOT / "backend") not in sys.path:
 from sqlalchemy import select  # noqa: E402
 
 from app.database import DATABASE_URL, SessionLocal, init_db  # noqa: E402
-from app.models import Camera, Elder, ElderGuardian, User  # noqa: E402
+from app.models import Camera, Contact, Elder, ElderGuardian, User  # noqa: E402
 from app.services.auth import hash_password  # noqa: E402
 
 
@@ -107,6 +107,34 @@ def main() -> int:
                     )
                 )
 
+        contact_specs = [
+            ("演示老人", "演示家属一", "13800000001", "子女", 1),
+            ("演示老人二", "演示家属二", "13800000002", "子女", 1),
+        ]
+        for elder_name, name, phone, relation, priority in contact_specs:
+            elder = elders[elder_name]
+            contact = db.scalar(
+                select(Contact).where(Contact.elder_id == elder.id, Contact.name == name)
+            )
+            if contact is None:
+                db.add(
+                    Contact(
+                        elder_id=elder.id,
+                        name=name,
+                        phone=phone,
+                        relation=relation,
+                        priority=priority,
+                        notify_channel="IN_APP",
+                        is_active=1,
+                    )
+                )
+            else:
+                contact.phone = phone
+                contact.relation = relation
+                contact.priority = priority
+                contact.notify_channel = "IN_APP"
+                contact.is_active = 1
+
         db.commit()
         print("演示数据已准备：")
         for user in db.scalars(select(User).order_by(User.id)).all():
@@ -123,6 +151,11 @@ def main() -> int:
             print(
                 f"  摄像头 id={camera.id} name={camera.name} elder_id={camera.elder_id} "
                 f"room_type={camera.room_type} status={camera.status}"
+            )
+        for contact in db.scalars(select(Contact).order_by(Contact.id)).all():
+            print(
+                f"  联系人 id={contact.id} elder_id={contact.elder_id} "
+                f"name={contact.name} phone={contact.phone} priority={contact.priority}"
             )
     print("演示账号：family1/family123，family2/family123，community1/community123，admin1/admin123")
     print(f"数据库：{DATABASE_URL}（默认文件不进入 Git）")

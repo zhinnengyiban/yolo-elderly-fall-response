@@ -29,6 +29,7 @@
 | [检测工作进程与后端联动](docs/detection-worker.md) | 视频检测 → 报警截图 → HTTP 创建事件，以及使用参数 |
 | [实时摄像头/RTSP 流检测与事件去重](docs/realtime-stream.md) | 流式输入、滚动缓冲、冷却、重连、幂等键与验证结果 |
 | [摄像头点位、监护关系与数据级权限](docs/cameras-and-permissions.md) | 摄像头档案、老人-家属绑定、角色数据范围与管理接口 |
+| [账号、老人档案与紧急联系人管理](docs/profile-management.md) | 管理员创建/停用账号、老人建档、联系人配置及数据范围衔接 |
 | [本地操作界面与登录鉴权](docs/local-ui-auth.md) | JWT 登录、角色权限、单页界面功能与运行验证 |
 
 ## 目录结构

@@ -1,7 +1,4 @@
-"""核心 ORM 模型：账号、老人档案、事件、语音确认、告警、工单和复核。
-
-当前迭代聚焦告警处置闭环，房间/联系人/摄像头等扩展表在后续档案模块中补齐。
-"""
+"""核心 ORM 模型：账号、老人档案、摄像头、监护人、联系人及告警处置闭环。"""
 
 from __future__ import annotations
 
@@ -72,6 +69,22 @@ class Camera(Base):
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="OFFLINE")
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)
+
+
+class Contact(Base):
+    """老人紧急联系人；当前保存配置，尚未接入实际电话/短信通知。"""
+
+    __tablename__ = "contacts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    elder_id: Mapped[int] = mapped_column(ForeignKey("elders.id"), nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(64), nullable=False)
+    phone: Mapped[str] = mapped_column(String(32), nullable=False)
+    relation: Mapped[str | None] = mapped_column(String(32))
+    priority: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    notify_channel: Mapped[str] = mapped_column(String(16), nullable=False, default="IN_APP")
+    is_active: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
 
 
 class FallEvent(Base):

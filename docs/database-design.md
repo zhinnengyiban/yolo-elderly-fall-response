@@ -4,7 +4,7 @@
 
 第一版使用 SQLite，开启外键约束和 WAL 模式，便于本地部署和备份。表结构不依赖 SQLite 独有语法，后续可迁移到 MySQL。
 
-> 实现说明（当前原型）：已实现 `users`、`elders`、`fall_events`、`voice_confirmations`、`alerts`、`alert_logs`、`work_orders`、`work_order_logs`、`event_reviews`、检测端幂等表 `event_idempotency_keys`、`cameras` 和 `elder_guardians`；`contacts`、`detection_sessions`、`system_configs` 仍未实现。`fall_events.camera_id`、`session_id` 在当前 SQLite 原型中仍是整数逻辑关联，没有建数据库外键。本文其余内容保留为完整设计目标。
+> 实现说明（当前原型）：已实现 `users`、`elders`、`fall_events`、`voice_confirmations`、`alerts`、`alert_logs`、`work_orders`、`work_order_logs`、`event_reviews`、检测端幂等表 `event_idempotency_keys`、`cameras`、`elder_guardians` 和 `contacts`；`detection_sessions`、`system_configs` 仍未实现。`fall_events.camera_id`、`session_id` 在当前 SQLite 原型中仍是整数逻辑关联，没有建数据库外键。本文其余内容保留为完整设计目标。
 
 总体约定：
 

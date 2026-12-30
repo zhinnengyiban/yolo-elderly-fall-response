@@ -16,15 +16,20 @@ from sqlalchemy.orm import Session
 
 from app.config import SCHEDULER_ENABLED, SCHEDULER_INTERVAL_SECONDS
 from app.database import get_db, init_db
-from app.models import Elder, FallEvent, User, WorkOrder
+from app.models import FallEvent, User, WorkOrder
 from app.schemas import (
     AcknowledgeResult,
     AlertOut,
     CameraCreate,
     CameraOut,
     CameraUpdate,
+    ContactCreate,
+    ContactOut,
+    ContactUpdate,
     DashboardOut,
+    ElderCreate,
     ElderOut,
+    ElderUpdate,
     EventCreate,
     EventDetailOut,
     EventOut,
@@ -34,7 +39,9 @@ from app.schemas import (
     ReviewIn,
     ReviewOut,
     TokenOut,
+    UserCreate,
     UserOut,
+    UserUpdate,
     VoiceConfirmationOut,
     VoiceResponseIn,
     VoiceResponseResult,
@@ -50,11 +57,14 @@ from app.services.common import (
     ensure_elder_access,
     require_event,
 )
+from app.services.contacts import create_contact, list_contacts, update_contact
 from app.services.dashboard import dashboard_summary
+from app.services.elders import create_elder, get_elder, list_elders, update_elder
 from app.services.events import create_event, event_detail_data, list_events, submit_voice_response
 from app.services.guardians import add_guardian, list_guardians, remove_guardian
 from app.services.reviews import review_event
 from app.services.scheduler import scheduler_loop
+from app.services.users import create_user, list_users, update_user
 from app.services.work_orders import (
     accept_order,
     arrive_order,
@@ -164,13 +174,16 @@ def list_elders_api(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[ElderOut]:
-    statement = select(Elder).order_by(Elder.id)
-    allowed = accessible_elder_ids(db, current_user)
-    if allowed is not None:
-        if not allowed:
-            return []
-        statement = statement.where(Elder.id.in_(allowed))
-    return [ElderOut.model_validate(elder) for elder in db.scalars(statement).all()]
+    return [ElderOut.model_validate(elder) for elder in list_elders(db, current_user)]
+
+
+@app.post("/api/v1/elders", response_model=ElderOut, status_code=201)
+def create_elder_api(
+    payload: ElderCreate,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db),
+) -> ElderOut:
+    return ElderOut.model_validate(create_elder(db, payload, current_user.id))
 
 
 @app.get("/api/v1/elders/{elder_id}", response_model=ElderOut)
@@ -179,11 +192,17 @@ def get_elder_api(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> ElderOut:
-    elder = db.get(Elder, elder_id)
-    if elder is None:
-        raise ServiceError(f"老人档案 {elder_id} 不存在", 404, "ELDER_NOT_FOUND")
-    ensure_elder_access(db, current_user, elder.id)
-    return ElderOut.model_validate(elder)
+    return ElderOut.model_validate(get_elder(db, elder_id, current_user))
+
+
+@app.patch("/api/v1/elders/{elder_id}", response_model=ElderOut)
+def update_elder_api(
+    elder_id: int,
+    payload: ElderUpdate,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db),
+) -> ElderOut:
+    return ElderOut.model_validate(update_elder(db, elder_id, payload, current_user.id))
 
 
 @app.get("/api/v1/users", response_model=list[UserOut])
@@ -191,8 +210,26 @@ def list_users_api(
     current_user: User = Depends(require_roles("ADMIN")),
     db: Session = Depends(get_db),
 ) -> list[UserOut]:
-    users = db.scalars(select(User).order_by(User.id)).all()
-    return [UserOut.model_validate(user) for user in users]
+    return [UserOut.model_validate(user) for user in list_users(db, current_user.id)]
+
+
+@app.post("/api/v1/users", response_model=UserOut, status_code=201)
+def create_user_api(
+    payload: UserCreate,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db),
+) -> UserOut:
+    return UserOut.model_validate(create_user(db, payload, current_user.id))
+
+
+@app.patch("/api/v1/users/{user_id}", response_model=UserOut)
+def update_user_api(
+    user_id: int,
+    payload: UserUpdate,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db),
+) -> UserOut:
+    return UserOut.model_validate(update_user(db, user_id, payload, current_user.id))
 
 
 @app.get("/api/v1/cameras", response_model=list[CameraOut])
@@ -261,6 +298,46 @@ def remove_guardian_api(
 ) -> Response:
     remove_guardian(db, elder_id, user_id, current_user.id)
     return Response(status_code=204)
+
+
+@app.get("/api/v1/elders/{elder_id}/contacts", response_model=list[ContactOut])
+def list_contacts_api(
+    elder_id: int,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db),
+) -> list[ContactOut]:
+    return [
+        ContactOut.model_validate(contact)
+        for contact in list_contacts(db, elder_id, current_user.id)
+    ]
+
+
+@app.post(
+    "/api/v1/elders/{elder_id}/contacts",
+    response_model=ContactOut,
+    status_code=201,
+)
+def create_contact_api(
+    elder_id: int,
+    payload: ContactCreate,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db),
+) -> ContactOut:
+    return ContactOut.model_validate(
+        create_contact(db, elder_id, payload, current_user.id)
+    )
+
+
+@app.patch("/api/v1/contacts/{contact_id}", response_model=ContactOut)
+def update_contact_api(
+    contact_id: int,
+    payload: ContactUpdate,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db),
+) -> ContactOut:
+    return ContactOut.model_validate(
+        update_contact(db, contact_id, payload, current_user.id)
+    )
 
 
 @app.post("/api/v1/events", response_model=EventOut, status_code=201)
