@@ -54,3 +54,13 @@ GET  /api/v1/dashboard/summary          统计看板
 ```
 
 超时检查：`POST /api/v1/alerts/escalate-overdue` 可手动触发扫描；正式运行时后续接入后台定时任务。
+
+视频检测工作进程在项目根目录运行：
+
+```powershell
+.venv\Scripts\python.exe scripts\detection_worker.py `
+  --video ..\ODPlatform\data\raw\urfall\fall-01-cam0.mp4 `
+  --elder-id 1 --camera-id 1 --api-url http://127.0.0.1:8010
+```
+
+详见 [检测工作进程与后端事件联动](../docs/detection-worker.md)。

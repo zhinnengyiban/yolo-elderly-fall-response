@@ -16,7 +16,7 @@ if str(ROOT / "backend") not in sys.path:
 
 from sqlalchemy import select  # noqa: E402
 
-from app.database import SessionLocal, init_db  # noqa: E402
+from app.database import DATABASE_URL, SessionLocal, init_db  # noqa: E402
 from app.models import Elder, User  # noqa: E402
 
 
@@ -49,7 +49,7 @@ def main() -> int:
         for user in db.scalars(select(User).order_by(User.id)).all():
             print(f"  用户 id={user.id} username={user.username} role={user.role} name={user.display_name}")
         print(f"  老人 id={elder.id} name={elder.name}")
-    print("数据库文件：backend/data/fall_system.db（不进入 Git）")
+    print(f"数据库：{DATABASE_URL}（默认文件不进入 Git）")
     return 0
 
 
