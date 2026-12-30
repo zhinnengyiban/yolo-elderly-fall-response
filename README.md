@@ -23,6 +23,7 @@
 | [数据库设计](docs/database-design.md) | 14 张表、关系、约束与统计口径 |
 | [数据集方案与标注规范](docs/dataset-plan.md) | 数据来源、COCO-17 标注规则、划分与质检 |
 | [ODPlatform 对接说明](docs/odplatform-alignment.md) | 平台底座边界、当前扩展与后续实现分工 |
+| [姿态检测基线记录](docs/pose-baseline.md) | 预训练 YOLO-Pose 全量 70 段视频的检出率与阶段统计 |
 
 ## 目录结构
 
@@ -48,6 +49,12 @@ python scripts/check_dataset.py events ../datasets/events/manifest.csv \
 # 按 subject+scene 分组划分，防止数据泄漏
 python scripts/split_dataset.py ../datasets/events/manifest.csv \
     --out-dir ../datasets/splits --seed 42
+
+# 用预训练 YOLO-Pose 对 UR Fall 右侧 RGB 做离线姿态推理
+python scripts/run_pose_inference.py \
+    --videos-dir ../ODPlatform/data/raw/urfall \
+    --output ../datasets/processed/urfall_pose/pose.jsonl \
+    --weights models/pretrained/yolo11n-pose.pt --stride 3 --conf 0.25
 ```
 
 脚本只依赖 Python 标准库，无需安装 ultralytics 或 opencv。
