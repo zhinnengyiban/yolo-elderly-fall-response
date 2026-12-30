@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>居家老人跌倒检测与呼救响应系统</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <div id="login-view" class="login-shell">
+    <div class="login-card">
+      <div class="brand-mark">守护</div>
+      <h1>居家老人跌倒检测与呼救响应系统</h1>
+      <p class="subtitle">本地运行 · 事件发现 · 语音确认 · 分级告警 · 工单处置</p>
+      <form id="login-form" class="form-stack">
+        <label>账号
+          <input id="username" name="username" autocomplete="username" placeholder="例如 admin1" required>
+        </label>
+        <label>密码
+          <input id="password" name="password" type="password" autocomplete="current-password" placeholder="请输入密码" required>
+        </label>
+        <button type="submit" class="primary-btn">登录系统</button>
+      </form>
+      <div id="login-error" class="inline-message error hidden"></div>
+      <div class="demo-hint">
+        <strong>演示账号</strong>
+        <span>管理员：admin1 / admin123</span>
+        <span>家属：family1 / family123</span>
+        <span>社区：community1 / community123</span>
+      </div>
+    </div>
+  </div>
+
+  <div id="app-view" class="hidden">
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand-mark small">守护</div>
+        <div>
+          <div class="topbar-title">居家老人跌倒检测与呼救响应</div>
+          <div class="topbar-subtitle">本机告警处置工作台</div>
+        </div>
+      </div>
+      <div class="topbar-right">
+        <span id="user-label" class="user-chip"></span>
+        <button id="logout-btn" class="ghost-btn">退出</button>
+      </div>
+    </header>
+
+    <main class="layout">
+      <section class="dashboard-grid" id="dashboard-grid">
+        <div class="stat-card"><span>事件总数</span><strong id="stat-events">—</strong></div>
+        <div class="stat-card"><span>待处理事件</span><strong id="stat-pending-events">—</strong></div>
+        <div class="stat-card"><span>告警总数</span><strong id="stat-alerts">—</strong></div>
+        <div class="stat-card"><span>待接单工单</span><strong id="stat-pending-orders">—</strong></div>
+        <div class="stat-card good"><span>复核真跌倒</span><strong id="stat-true-fall">—</strong></div>
+        <div class="stat-card warn"><span>复核误报</span><strong id="stat-false-alarm">—</strong></div>
+        <div class="stat-card"><span>误报率</span><strong id="stat-false-rate">—</strong></div>
+        <div class="stat-card"><span>平均接警耗时</span><strong id="stat-ack">—</strong></div>
+      </section>
+
+      <div class="content-grid">
+        <section class="panel events-panel">
+          <div class="panel-header">
+            <div>
+              <h2>跌倒事件</h2>
+              <p class="panel-subtitle">点击事件查看语音确认、告警和工单</p>
+            </div>
+            <button id="refresh-btn" class="ghost-btn">刷新</button>
+          </div>
+          <div id="create-box" class="create-box hidden">
+            <div class="create-row">
+              <label>老人
+                <select id="create-elder"></select>
+              </label>
+              <button id="create-event-btn" class="primary-btn small">模拟检测报警</button>
+            </div>
+            <p class="panel-subtitle">仅管理员可见；用于本地演示，正式事件由检测工作进程创建。</p>
+          </div>
+          <div id="event-list" class="event-list"></div>
+        </section>
+
+        <section class="panel detail-panel">
+          <div id="detail-empty" class="empty-state">
+            <div class="empty-icon">＋</div>
+            <p>从左侧选择一条事件查看详情</p>
+          </div>
+          <div id="detail-content" class="hidden"></div>
+        </section>
+      </div>
+    </main>
+    <div id="toast" class="toast hidden"></div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

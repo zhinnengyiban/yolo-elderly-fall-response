@@ -27,6 +27,7 @@
 | [跌倒规则原型与事件级评估](docs/fall-rule-eval.md) | 头部骤降、横向姿态、持续确认规则、阈值对比与探索性结果 |
 | [后端告警处置闭环原型](docs/backend-prototype.md) | SQLite 表、事件/告警/工单状态机、REST 接口与测试结果 |
 | [检测工作进程与后端联动](docs/detection-worker.md) | 视频检测 → 报警截图 → HTTP 创建事件，以及使用参数 |
+| [本地操作界面与登录鉴权](docs/local-ui-auth.md) | JWT 登录、角色权限、单页界面功能与运行验证 |
 
 ## 目录结构
 
@@ -68,7 +69,8 @@ python scripts/evaluate_fall_rule.py \
 # 视频检测并创建后端事件（需先启动后端）
 python scripts/detection_worker.py \
     --video ../ODPlatform/data/raw/urfall/fall-01-cam0.mp4 \
-    --elder-id 1 --camera-id 1 --api-url http://127.0.0.1:8010
+    --elder-id 1 --camera-id 1 --api-url http://127.0.0.1:8010 \
+    --api-username admin1 --api-password admin123
 
 # 初始化后端演示数据并运行接口测试
 python scripts/seed_backend_demo.py

@@ -30,7 +30,8 @@
 .venv\Scripts\python.exe scripts\detection_worker.py `
   --video ..\ODPlatform\data\raw\urfall\fall-01-cam0.mp4 `
   --elder-id 1 --camera-id 1 `
-  --api-url http://127.0.0.1:8010
+  --api-url http://127.0.0.1:8010 `
+  --api-username admin1 --api-password admin123
 ```
 
 可用参数：
@@ -77,7 +78,7 @@
 3. 报警截图保存的是裁剪后的 RGB 原图，未绘制目标框/关键点；后续可以让界面显示标注图或保存前后短视频。
 4. `detected_at` 使用创建事件时的当前时间；事件在视频内的报警时刻只用于日志输出，尚未保存到数据库字段（`still_duration_ms` 目前固定为 800）。
 5. 当前没有实时语音询问，事件创建后仍需由前端/设备提交 `voice-response`。
-6. 当前没有登录认证，工作进程调用本机后端无需令牌；公网部署前必须补认证与 HTTPS。
+6. 工作进程使用管理员账号登录后调用接口；正式部署应使用专用系统账号并通过环境变量提供凭据，同时启用 HTTPS。
 
 ## 5. 下一步
 

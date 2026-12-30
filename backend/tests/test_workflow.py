@@ -16,8 +16,10 @@ from app.services.reviews import review_event
 
 
 def _create_event(client, elder_id: int) -> dict:
+    headers = _login(client, "admin1", "admin123")
     response = client.post(
         "/api/v1/events",
+        headers=headers,
         json={
             "elder_id": elder_id,
             "camera_id": 1,
@@ -33,14 +35,23 @@ def _create_event(client, elder_id: int) -> dict:
     return response.json()
 
 
+def _login(client, username: str, password: str) -> dict[str, str]:
+    response = client.post("/api/v1/auth/login", json={"username": username, "password": password})
+    assert response.status_code == 200, response.text
+    return {"Authorization": f"Bearer {response.json()['access_token']}"}
+
+
 def test_full_help_workflow_via_api(client, seeded, db):
     elder_id = seeded["elder"].id
-    family_id = seeded["family"].id
+    admin_headers = _login(client, "admin1", "admin123")
+    family_headers = _login(client, "family1", "family123")
+    community_headers = _login(client, "community1", "community123")
     event = _create_event(client, elder_id)
     assert event["status"] == "AWAITING_RESPONSE"
 
     voice = client.post(
         f"/api/v1/events/{event['id']}/voice-response",
+        headers=admin_headers,
         json={"response_type": "HELP", "transcript": "帮帮我，我摔倒了"},
     )
     assert voice.status_code == 200, voice.text
@@ -50,9 +61,7 @@ def test_full_help_workflow_via_api(client, seeded, db):
     assert alert["status"] == "NOTIFIED"
     assert alert["level"] == "FAMILY"
 
-    acknowledged = client.post(
-        f"/api/v1/alerts/{alert['id']}/acknowledge", json={"actor_id": family_id}
-    )
+    acknowledged = client.post(f"/api/v1/alerts/{alert['id']}/acknowledge", headers=family_headers)
     assert acknowledged.status_code == 200, acknowledged.text
     ack_body = acknowledged.json()
     assert ack_body["alert"]["status"] == "ACKNOWLEDGED"
@@ -60,18 +69,17 @@ def test_full_help_workflow_via_api(client, seeded, db):
     order_id = ack_body["work_order"]["id"]
 
     for action in ("accept", "arrive", "start"):
-        response = client.post(
-            f"/api/v1/work-orders/{order_id}/{action}", json={"actor_id": family_id}
-        )
+        response = client.post(f"/api/v1/work-orders/{order_id}/{action}", headers=family_headers)
         assert response.status_code == 200, response.text
     completed = client.post(
         f"/api/v1/work-orders/{order_id}/complete",
-        json={"actor_id": family_id, "note": "已到场确认老人无明显外伤，家属陪同观察"},
+        headers=family_headers,
+        json={"note": "已到场确认老人无明显外伤，家属陪同观察"},
     )
     assert completed.status_code == 200, completed.text
     assert completed.json()["status"] == "COMPLETED"
 
-    detail = client.get(f"/api/v1/events/{event['id']}")
+    detail = client.get(f"/api/v1/events/{event['id']}", headers=family_headers)
     assert detail.status_code == 200
     detail_body = detail.json()
     assert detail_body["status"] == "CLOSED"
@@ -81,12 +89,13 @@ def test_full_help_workflow_via_api(client, seeded, db):
 
     review = client.post(
         f"/api/v1/events/{event['id']}/review",
-        json={"reviewer_id": seeded["community"].id, "verdict": "TRUE_FALL", "note": "确认跌倒"},
+        headers=community_headers,
+        json={"verdict": "TRUE_FALL", "note": "确认跌倒"},
     )
     assert review.status_code == 200, review.text
     assert review.json()["verdict"] == "TRUE_FALL"
 
-    dashboard = client.get("/api/v1/dashboard/summary")
+    dashboard = client.get("/api/v1/dashboard/summary", headers=admin_headers)
     assert dashboard.status_code == 200
     summary = dashboard.json()
     assert summary["events_total"] == 1
@@ -103,15 +112,18 @@ def test_full_help_workflow_via_api(client, seeded, db):
 
 def test_safe_response_downgrades_event(client, seeded):
     event = _create_event(client, seeded["elder"].id)
+    admin_headers = _login(client, "admin1", "admin123")
     response = client.post(
         f"/api/v1/events/{event['id']}/voice-response",
+        headers=admin_headers,
         json={"response_type": "SAFE", "transcript": "我没事，只是坐下了"},
     )
     assert response.status_code == 200
     body = response.json()
     assert body["event"]["status"] == "DOWNGRADED"
     assert body["alert"] is None
-    assert client.get("/api/v1/events", params={"status": "DOWNGRADED"}).json()[0]["id"] == event["id"]
+    events = client.get("/api/v1/events", params={"status": "DOWNGRADED"}, headers=admin_headers).json()
+    assert events[0]["id"] == event["id"]
 
 
 def test_no_response_timeout_and_escalation(db, seeded):
@@ -179,7 +191,8 @@ def test_invalid_transitions_and_false_alarm_review(db, seeded):
     review = review_event(
         db,
         event.id,
-        ReviewIn(reviewer_id=seeded["admin"].id, verdict="FALSE_ALARM", note="老人自己弯腰捡东西"),
+        seeded["admin"].id,
+        ReviewIn(verdict="FALSE_ALARM", note="老人自己弯腰捡东西"),
         now=t0 + timedelta(seconds=20),
     )
     assert review.verdict == "FALSE_ALARM"
@@ -189,3 +202,41 @@ def test_invalid_transitions_and_false_alarm_review(db, seeded):
     assert order_record is not None
     alert_record = db.get(Alert, alert.id)
     assert alert_record is not None
+
+
+def test_auth_and_role_permissions(client, seeded):
+    # 未登录访问受保护接口
+    assert client.get("/api/v1/events").status_code == 401
+    # 错误密码
+    assert client.post(
+        "/api/v1/auth/login", json={"username": "admin1", "password": "wrong"}
+    ).status_code == 401
+
+    admin_headers = _login(client, "admin1", "admin123")
+    family_headers = _login(client, "family1", "family123")
+    me = client.get("/api/v1/auth/me", headers=family_headers)
+    assert me.status_code == 200
+    assert me.json()["role"] == "FAMILY"
+
+    # 家属不能创建设备报警事件
+    denied = client.post(
+        "/api/v1/events",
+        headers=family_headers,
+        json={"elder_id": seeded["elder"].id},
+    )
+    assert denied.status_code == 403
+    assert denied.json()["code"] == "FORBIDDEN_ROLE"
+
+    # 管理员可以查看老人列表
+    elders = client.get("/api/v1/elders", headers=admin_headers)
+    assert elders.status_code == 200
+    assert elders.json()[0]["name"] == "测试老人"
+
+
+def test_local_ui_assets_served(client):
+    page = client.get("/")
+    assert page.status_code == 200
+    assert "居家老人跌倒检测与呼救响应系统" in page.text
+    script = client.get("/static/app.js")
+    assert script.status_code == 200
+    assert "async function refreshAll" in script.text

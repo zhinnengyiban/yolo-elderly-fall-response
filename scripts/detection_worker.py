@@ -50,6 +50,8 @@ def parse_args() -> argparse.Namespace:
         default=None,
         help="后端地址，例如 http://127.0.0.1:8010；不提供则只检测不创建事件",
     )
+    parser.add_argument("--api-username", default=None, help="调用后端时登录的用户名（需要 ADMIN 角色）")
+    parser.add_argument("--api-password", default=None, help="调用后端时登录的密码")
     parser.add_argument(
         "--evidence-dir",
         type=Path,
@@ -209,6 +211,9 @@ def main() -> int:
     if args.api_url is None:
         print("未提供 --api-url，不创建后端事件")
         return 0
+    if not args.api_username or not args.api_password:
+        print("错误：提供 --api-url 时必须同时提供 --api-username 和 --api-password", file=sys.stderr)
+        return 2
     payload = build_event_payload(
         elder_id=args.elder_id,
         camera_id=args.camera_id,
@@ -217,12 +222,22 @@ def main() -> int:
         snapshot_path=snapshot_path,
     )
     try:
-        response = httpx.post(args.api_url.rstrip("/") + "/api/v1/events", json=payload, timeout=15.0)
-        response.raise_for_status()
+        base_url = args.api_url.rstrip("/")
+        with httpx.Client(base_url=base_url, timeout=15.0) as client:
+            login = client.post(
+                "/api/v1/auth/login",
+                json={"username": args.api_username, "password": args.api_password},
+            )
+            login.raise_for_status()
+            token = login.json()["access_token"]
+            response = client.post(
+                "/api/v1/events",
+                json=payload,
+                headers={"Authorization": f"Bearer {token}"},
+            )
+            response.raise_for_status()
     except httpx.HTTPError as exc:
         print(f"错误：创建后端事件失败：{exc}", file=sys.stderr)
-        if "response" in locals():
-            print(response.text, file=sys.stderr)
         return 1
     event = response.json()
     print(f"后端事件已创建：id={event['id']} status={event['status']}")

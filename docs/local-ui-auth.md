@@ -1,0 +1,127 @@
+# 本地操作界面与登录鉴权
+
+## 1. 已实现功能
+
+### 登录与角色
+
+- `POST /api/v1/auth/login`：用户名密码登录，返回 JWT；
+- `GET /api/v1/auth/me`：获取当前登录用户；
+- 密码使用 PBKDF2-HMAC-SHA256 加盐哈希保存，不保存明文；
+- 除登录和健康检查外，业务接口都要求：
+
+```http
+Authorization: Bearer <access_token>
+```
+
+角色权限：
+
+| 操作 | 允许角色 |
+|---|---|
+| 创建事件、提交语音确认（设备模拟） | ADMIN |
+| 查看事件/老人/统计 | ADMIN、FAMILY、COMMUNITY |
+| 家属级告警接警 | FAMILY、ADMIN |
+| 社区级告警接警 | COMMUNITY、ADMIN |
+| 手动升级告警、执行超时升级扫描 | ADMIN |
+| 工单接单、到场、处置、完成、取消 | ADMIN、FAMILY、COMMUNITY |
+| 人工复核真跌倒/误报 | ADMIN、FAMILY、COMMUNITY |
+
+> 当前没有按老人和监护关系的细粒度数据权限，所有登录用户可查看全部事件；这是后续需要补的权限控制。
+
+### 本地单页界面
+
+后端直接托管 `backend/app/static/` 下的原生 HTML/CSS/JS，无需 Node 构建或外部 CDN，离线环境也能用。
+
+访问：
+
+```text
+http://127.0.0.1:8010/
+```
+
+页面功能：
+
+1. 登录/退出，顶部显示当前账号和角色；
+2. 统计卡片：事件总数、待处理事件、告警数、待接单工单、真跌倒、误报、误报率、平均接警耗时；
+3. 左侧事件列表，可按时间查看自动刷新；
+4. 事件详情：
+   - 报警截图（通过带鉴权的快照接口加载）；
+   - 语音确认状态，管理员可模拟报平安、主动呼救、手动取消、超时无应答；
+   - 告警状态，家属/社区可接警并自动生成工单，管理员可升级社区；
+   - 工单状态机按钮：接单、到场、开始处置、完成处置、取消工单；
+   - 人工复核：确认真跌倒或标记误报；
+5. 管理员可点击“模拟检测报警”创建演示事件；正式事件由检测工作进程创建。
+
+## 2. 启动方式
+
+```powershell
+# 初始化演示账号（同时设置已知密码）
+.venv\Scripts\python.exe scripts\seed_backend_demo.py
+
+# 启动服务
+.venv\Scripts\python.exe -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8010
+```
+
+打开 http://127.0.0.1:8010/
+
+演示账号：
+
+| 账号 | 密码 | 角色 |
+|---|---|---|
+| `admin1` | `admin123` | ADMIN |
+| `family1` | `family123` | FAMILY |
+| `community1` | `community123` | COMMUNITY |
+
+这些账号只用于本机演示，部署前必须修改密码和 JWT 密钥。
+
+## 3. 环境变量
+
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `FALL_JWT_SECRET` | 内置开发默认值 | JWT 签名密钥，正式使用必须设置随机长字符串 |
+| `FALL_TOKEN_EXPIRE_MINUTES` | 480 | 令牌有效分钟数 |
+| `FALL_VOICE_TIMEOUT_SECONDS` | 15 | 语音确认等待秒数 |
+| `FALL_FAMILY_ACK_TIMEOUT_SECONDS` | 60 | 家属接警超时秒数 |
+| `FALL_DATABASE_URL` | `sqlite:///backend/data/fall_system.db` | 数据库地址 |
+
+## 4. 检测工作进程调用
+
+工作进程改为先登录管理员账号拿到令牌，再创建事件：
+
+```powershell
+.venv\Scripts\python.exe scripts\detection_worker.py `
+  --video ..\ODPlatform\data\raw\urfall\fall-01-cam0.mp4 `
+  --elder-id 1 --camera-id 1 `
+  --api-url http://127.0.0.1:8010 `
+  --api-username admin1 --api-password admin123
+```
+
+## 5. 验证结果
+
+- 后端测试：**6 项通过**（新增首页/静态脚本和登录权限测试）
+- 真实 Uvicorn 启动验证：
+  - `/health` 正常；
+  - `/` 返回登录页；
+  - `/api/v1/auth/login` 用 `admin1/admin123` 登录成功；
+  - 带鉴权的检测工作进程处理 `fall-01`，报警后成功创建事件 id=1；
+  - 管理员提交语音 `HELP`，事件进入 `ALARMING`；
+  - 家属接警成功，告警 `ACKNOWLEDGED`，自动生成 `PENDING` 工单；
+  - 带鉴权的截图接口返回 `image/jpeg`（21808 字节）。
+- 前端脚本通过 Node 语法检查（`node --check`）。
+
+浏览器自动化的界面截图验证因访问授权超时未完成；页面 HTML/JS/CSS 资源加载、JS 语法和所有业务接口已验证。
+
+## 6. 当前限制
+
+1. 没有前端框架工程和自动化 UI 测试，当前为原生单页原型；
+2. JWT 默认密钥是开发值，正式使用必须通过环境变量替换；
+3. 没有按老人/监护人划分数据权限，也没有密码修改/重置/锁定功能；
+4. 语音确认仍由管理员在页面上模拟设备提交，没有真实语音识别；
+5. 没有实时摄像头流，工作进程仍只处理视频文件；
+6. 通知只是站内日志，没有接入短信/微信/电话；
+7. 没有后台定时任务，超时升级需手动点击或调用扫描接口。
+
+## 7. 下一步
+
+1. 实现实时摄像头采集与事件幂等去重；
+2. 补老人-家属监护关系、摄像头点位、房间区域管理；
+3. 增加后台超时调度器和真实通知渠道；
+4. 完善数据权限、账号管理和前端交互测试。

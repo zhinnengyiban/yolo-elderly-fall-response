@@ -18,6 +18,7 @@ if str(BACKEND_ROOT) not in sys.path:
 from app import models  # noqa: E402
 from app.database import Base, get_db  # noqa: E402
 from app.main import app  # noqa: E402
+from app.services.auth import hash_password  # noqa: E402
 
 
 @pytest.fixture
@@ -39,9 +40,18 @@ def db():
 
 @pytest.fixture
 def seeded(db):
-    family = models.User(username="family1", display_name="家属", role="FAMILY")
-    community = models.User(username="community1", display_name="社区人员", role="COMMUNITY")
-    admin = models.User(username="admin1", display_name="管理员", role="ADMIN")
+    family = models.User(
+        username="family1", display_name="家属", role="FAMILY", password_hash=hash_password("family123")
+    )
+    community = models.User(
+        username="community1",
+        display_name="社区人员",
+        role="COMMUNITY",
+        password_hash=hash_password("community123"),
+    )
+    admin = models.User(
+        username="admin1", display_name="管理员", role="ADMIN", password_hash=hash_password("admin123")
+    )
     elder = models.Elder(name="测试老人")
     db.add_all([family, community, admin, elder])
     db.commit()

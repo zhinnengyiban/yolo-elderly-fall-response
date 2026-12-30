@@ -21,22 +21,48 @@ class EventCreate(BaseModel):
     clip_path: str | None = None
 
 
+class LoginIn(BaseModel):
+    username: str
+    password: str
+
+
+class UserOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    username: str
+    display_name: str
+    role: str
+    is_active: int
+
+
+class ElderOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name: str
+    gender: str | None
+    address: str | None
+    living_type: str | None
+    is_active: int
+
+
+class TokenOut(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    user: UserOut
+
+
 class VoiceResponseIn(BaseModel):
     response_type: Literal["SAFE", "HELP", "NO_RESPONSE", "MANUAL_CANCEL"]
     transcript: str | None = None
 
 
-class ActorIn(BaseModel):
-    actor_id: int
-
-
 class WorkOrderActionIn(BaseModel):
-    actor_id: int
     note: str | None = None
 
 
 class ReviewIn(BaseModel):
-    reviewer_id: int
     verdict: Literal["TRUE_FALL", "FALSE_ALARM"]
     note: str | None = None
 
