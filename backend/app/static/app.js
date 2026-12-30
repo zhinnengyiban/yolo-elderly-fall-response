@@ -1,4 +1,4 @@
-﻿const state = {
+const state = {
   token: sessionStorage.getItem("fall_token") || null,
   user: null,
   elders: [],
@@ -258,7 +258,7 @@ function renderVoiceSection(detail) {
         .map(([value, label, kind]) => `<button class="action-btn ${kind}" data-action="voice" data-value="${value}">${label}</button>`)
         .join("")}</div>`
     : detail.status === "AWAITING_RESPONSE"
-      ? `<p class="muted" style="margin-top:10px">等待设备端语音确认；演示时请使用管理员账号模拟。</p>`
+      ? `<p class="muted" style="margin-top:10px">等待设备端语音确认；演示时请使用管理员账号模拟。截止时间后仍无应答，后台会自动告警。</p>`
       : "";
   return `<section class="detail-section">
     <h3>语音确认</h3>

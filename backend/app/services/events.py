@@ -95,6 +95,42 @@ def submit_voice_response(
     return event, alert
 
 
+def check_voice_timeouts(db: Session, now: datetime | None = None) -> list[tuple[FallEvent, Alert]]:
+    """自动处理超过语音确认截止时间且无应答的事件，返回新生成的告警。"""
+    timestamp = resolve_now(now)
+    events = db.scalars(select(FallEvent).where(FallEvent.status == "AWAITING_RESPONSE")).all()
+    created: list[tuple[FallEvent, Alert]] = []
+    for event in events:
+        confirmation = db.scalars(
+            select(VoiceConfirmation).where(VoiceConfirmation.event_id == event.id)
+        ).first()
+        if (
+            confirmation is None
+            or confirmation.response_type is not None
+            or confirmation.deadline_at > timestamp
+        ):
+            continue
+        confirmation.response_type = "NO_RESPONSE"
+        confirmation.responded_at = None
+        event.status = "ALARMING"
+        event.updated_at = timestamp
+        db.flush()
+        alert = create_alert_for_event(
+            db,
+            event,
+            level="FAMILY",
+            now=timestamp,
+            detail="语音询问超时无应答（自动）",
+        )
+        created.append((event, alert))
+    if created:
+        db.commit()
+        for event, alert in created:
+            db.refresh(event)
+            db.refresh(alert)
+    return created
+
+
 def list_events(
     db: Session,
     *,

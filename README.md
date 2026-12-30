@@ -25,7 +25,7 @@
 | [ODPlatform 对接说明](docs/odplatform-alignment.md) | 平台底座边界、当前扩展与后续实现分工 |
 | [姿态检测基线记录](docs/pose-baseline.md) | 预训练 YOLO-Pose 全量 70 段视频的检出率与阶段统计 |
 | [跌倒规则原型与事件级评估](docs/fall-rule-eval.md) | 头部骤降、横向姿态、持续确认规则、阈值对比与探索性结果 |
-| [后端告警处置闭环原型](docs/backend-prototype.md) | SQLite 表、事件/告警/工单状态机、REST 接口与测试结果 |
+| [后端告警处置闭环原型](docs/backend-prototype.md) | SQLite 表、事件/告警/工单状态机、后台超时调度、REST 接口与测试结果 |
 | [检测工作进程与后端联动](docs/detection-worker.md) | 视频检测 → 报警截图 → HTTP 创建事件，以及使用参数 |
 | [本地操作界面与登录鉴权](docs/local-ui-auth.md) | JWT 登录、角色权限、单页界面功能与运行验证 |
 

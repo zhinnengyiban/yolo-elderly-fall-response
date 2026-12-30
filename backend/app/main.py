@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.config import SCHEDULER_ENABLED, SCHEDULER_INTERVAL_SECONDS
 from app.database import get_db, init_db
 from app.models import Elder, FallEvent, User, WorkOrder
 from app.schemas import (
@@ -40,6 +42,7 @@ from app.services.common import ServiceError, require_event
 from app.services.dashboard import dashboard_summary
 from app.services.events import create_event, event_detail_data, list_events, submit_voice_response
 from app.services.reviews import review_event
+from app.services.scheduler import scheduler_loop
 from app.services.work_orders import (
     accept_order,
     arrive_order,
@@ -57,7 +60,16 @@ bearer_scheme = HTTPBearer(auto_error=False)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
-    yield
+    scheduler_task: asyncio.Task | None = None
+    if SCHEDULER_ENABLED:
+        scheduler_task = asyncio.create_task(scheduler_loop(SCHEDULER_INTERVAL_SECONDS))
+    try:
+        yield
+    finally:
+        if scheduler_task is not None:
+            scheduler_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await scheduler_task
 
 
 app = FastAPI(

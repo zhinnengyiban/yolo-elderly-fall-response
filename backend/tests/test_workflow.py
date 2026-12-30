@@ -7,12 +7,13 @@ from datetime import datetime, timedelta
 import pytest
 from sqlalchemy import func, select
 
-from app.models import Alert, AlertLog, FallEvent, WorkOrder, WorkOrderLog
+from app.models import Alert, AlertLog, FallEvent, VoiceConfirmation, WorkOrder, WorkOrderLog
 from app.schemas import EventCreate, ReviewIn, VoiceResponseIn
 from app.services.alerts import acknowledge_alert, escalate_overdue
 from app.services.common import ServiceError
 from app.services.events import create_event, submit_voice_response
 from app.services.reviews import review_event
+from app.services.scheduler import run_timeout_scan
 
 
 def _create_event(client, elder_id: int) -> dict:
@@ -202,6 +203,52 @@ def test_invalid_transitions_and_false_alarm_review(db, seeded):
     assert order_record is not None
     alert_record = db.get(Alert, alert.id)
     assert alert_record is not None
+
+
+def test_automatic_voice_timeout_and_family_escalation(db, seeded):
+    t0 = datetime(2026, 12, 31, 9, 0, 0)
+    event = create_event(
+        db,
+        EventCreate(elder_id=seeded["elder"].id, model_confidence=0.88),
+        now=t0,
+    )
+
+    # 截止时间之前不产生任何自动动作
+    result = run_timeout_scan(db, now=t0 + timedelta(seconds=5))
+    assert result == {"voice_timeouts": 0, "alerts_escalated": 0}
+    db.expire_all()
+    assert db.get(FallEvent, event.id).status == "AWAITING_RESPONSE"
+
+    # 截止时间之后，后台扫描自动标记无应答并创建家属告警
+    result = run_timeout_scan(db, now=t0 + timedelta(seconds=16))
+    assert result == {"voice_timeouts": 1, "alerts_escalated": 0}
+    db.expire_all()
+    refreshed = db.get(FallEvent, event.id)
+    assert refreshed is not None and refreshed.status == "ALARMING"
+    confirmation = db.scalars(
+        select(VoiceConfirmation).where(VoiceConfirmation.event_id == event.id)
+    ).one()
+    assert confirmation.response_type == "NO_RESPONSE"
+    assert confirmation.responded_at is None
+    alert = db.scalars(select(Alert).where(Alert.event_id == event.id)).one()
+    assert alert.status == "NOTIFIED" and alert.level == "FAMILY"
+
+    # 家属继续未接警，下一轮扫描自动升级社区
+    result = run_timeout_scan(db, now=t0 + timedelta(seconds=77))
+    assert result == {"voice_timeouts": 0, "alerts_escalated": 1}
+    db.expire_all()
+    escalated = db.get(Alert, alert.id)
+    assert escalated is not None
+    assert escalated.status == "ESCALATED"
+    assert escalated.level == "COMMUNITY"
+    assert escalated.escalated_at == t0 + timedelta(seconds=77)
+    logs = list(db.scalars(select(AlertLog).where(AlertLog.alert_id == alert.id)).all())
+    assert [log.result for log in logs] == ["SENT", "ESCALATED"]
+
+    # 已处理的事件不会重复生成告警
+    result = run_timeout_scan(db, now=t0 + timedelta(seconds=120))
+    assert result == {"voice_timeouts": 0, "alerts_escalated": 0}
+    assert len(db.scalars(select(Alert).where(Alert.event_id == event.id)).all()) == 1
 
 
 def test_auth_and_role_permissions(client, seeded):
