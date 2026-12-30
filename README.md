@@ -20,7 +20,7 @@
 |---|---|
 | [需求分析与项目范围](docs/requirements-analysis.md) | 用户、场景、功能范围、业务流程、验收标准 |
 | [系统架构与模块接口设计](docs/system-design.md) | 技术选型、模块划分、状态机、REST 接口 |
-| [数据库设计](docs/database-design.md) | 14 张表、关系、约束与统计口径 |
+| [数据库设计](docs/database-design.md) | 当前 15 张实现表、关系、约束与统计口径（system_configs 待实现） |
 | [数据集方案与标注规范](docs/dataset-plan.md) | 数据来源、COCO-17 标注规则、划分与质检 |
 | [ODPlatform 对接说明](docs/odplatform-alignment.md) | 平台底座边界、当前扩展与后续实现分工 |
 | [姿态检测基线记录](docs/pose-baseline.md) | 预训练 YOLO-Pose 全量 70 段视频的检出率与阶段统计 |
@@ -33,13 +33,17 @@
 | [本地 Webhook 告警通知](docs/webhook-notifications.md) | 通知发件箱、Webhook 投递、失败重试、本地接收器与验证 |
 | [账号、老人档案与紧急联系人管理](docs/profile-management.md) | 管理员创建/停用账号、老人建档、联系人配置及数据范围衔接 |
 | [本地操作界面与登录鉴权](docs/local-ui-auth.md) | JWT 登录、角色权限、单页界面功能与运行验证 |
+| [实验记录与系统验证汇总](docs/experiment-summary.md) | 论文可引用的数据、指标、测试结果和表述边界 |
+| [答辩演示与验收指南](docs/defense-demo-guide.md) | 演示前检查、分步演示脚本、答辩问答和故障排查 |
+
+答辩准备建议先看[实验记录与系统验证汇总](docs/experiment-summary.md)确认可引用结论，再按[答辩演示与验收指南](docs/defense-demo-guide.md)彩排。
 
 ## 目录结构
 
 ```text
 backend/      FastAPI 业务后端、SQLite 与原生单页操作界面
 configs/      配置模板
-scripts/      数据集校验与划分脚本
+scripts/      数据集校验、推理评估、检测工作进程和本地演示脚本
 docs/         设计文档
 datasets/     原始数据与训练数据（不提交仓库）
 ```
