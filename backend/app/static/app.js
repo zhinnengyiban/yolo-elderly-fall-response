@@ -156,6 +156,10 @@ async function showApp() {
   $("app-view").classList.remove("hidden");
   $("user-label").textContent = `${state.user.display_name} · ${ROLE_TEXT[state.user.role] || state.user.role}`;
   $("create-box").classList.toggle("hidden", state.user.role !== "ADMIN");
+  $("events-subtitle").textContent =
+    state.user.role === "FAMILY"
+      ? "仅显示当前账号关联老人的事件"
+      : "点击事件查看语音确认、告警和工单";
   await loadElders();
   await refreshAll();
   if (state.refreshTimer) clearInterval(state.refreshTimer);
@@ -504,7 +508,7 @@ async function boot() {
       if (!elderId) throw new Error("请选择老人");
       const event = await apiJson("/api/v1/events", {
         method: "POST",
-        body: { elder_id: elderId, camera_id: 1, model_confidence: 0.8, rule_version: "ui-demo" },
+        body: { elder_id: elderId, camera_id: null, model_confidence: 0.8, rule_version: "ui-demo" },
       });
       showToast(`已创建模拟事件 #${event.id}`, "success");
       state.selectedEventId = event.id;

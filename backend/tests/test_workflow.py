@@ -291,6 +291,210 @@ def test_event_idempotency_key_reuses_event(client, seeded, db):
     assert too_long.status_code == 422
 
 
+def test_camera_and_guardian_management(client, seeded):
+    admin_headers = _login(client, "admin1", "admin123")
+    family_headers = _login(client, "family1", "family123")
+    family2_headers = _login(client, "family2", "family123")
+    community_headers = _login(client, "community1", "community123")
+    elder = seeded["elder"]
+    elder2 = seeded["elder2"]
+
+    stream_url = "rtsp://demo:secret@192.0.2.10:554/stream1"
+    created = client.post(
+        "/api/v1/cameras",
+        headers=admin_headers,
+        json={
+            "elder_id": elder.id,
+            "name": "客厅摄像头",
+            "room_type": "LIVING_ROOM",
+            "stream_url": stream_url,
+            "privacy_masked": 1,
+            "status": "OFFLINE",
+        },
+    )
+    assert created.status_code == 201, created.text
+    camera = created.json()
+    camera_id = camera["id"]
+    assert camera["stream_url"] == stream_url
+    assert camera["privacy_masked"] == 1
+
+    # 家属只能看到已绑定老人的摄像头，且拿不到 RTSP 地址
+    family_cameras = client.get("/api/v1/cameras", headers=family_headers).json()
+    assert [item["id"] for item in family_cameras] == [camera_id]
+    assert family_cameras[0]["stream_url"] is None
+    assert client.get("/api/v1/cameras", headers=family2_headers).json() == []
+    community_cameras = client.get("/api/v1/cameras", headers=community_headers).json()
+    assert [item["id"] for item in community_cameras] == [camera_id]
+    assert community_cameras[0]["stream_url"] is None
+
+    denied_create = client.post(
+        "/api/v1/cameras",
+        headers=family_headers,
+        json={"elder_id": elder.id, "name": "越权摄像头"},
+    )
+    assert denied_create.status_code == 403
+    assert denied_create.json()["code"] == "FORBIDDEN_ROLE"
+
+    denied_elder = client.get(f"/api/v1/elders/{elder.id}", headers=family2_headers)
+    assert denied_elder.status_code == 403
+    assert denied_elder.json()["code"] == "FORBIDDEN_DATA"
+
+    # 管理员为老人一增加第二监护关系后，family2 可以访问老人一
+    added = client.post(
+        f"/api/v1/elders/{elder.id}/guardians",
+        headers=admin_headers,
+        json={"user_id": seeded["family2"].id, "relation": "其他亲属", "is_primary": False},
+    )
+    assert added.status_code == 201, added.text
+    assert added.json()["username"] == "family2"
+    assert [item["id"] for item in client.get("/api/v1/cameras", headers=family2_headers).json()] == [
+        camera_id
+    ]
+    family2_elders = client.get("/api/v1/elders", headers=family2_headers).json()
+    assert {item["id"] for item in family2_elders} == {elder.id, elder2.id}
+
+    guardians = client.get(
+        f"/api/v1/elders/{elder.id}/guardians", headers=admin_headers
+    ).json()
+    assert {item["username"] for item in guardians} == {"family1", "family2"}
+    assert client.get(
+        f"/api/v1/elders/{elder.id}/guardians", headers=family_headers
+    ).status_code == 403
+
+    patched = client.patch(
+        f"/api/v1/cameras/{camera_id}",
+        headers=admin_headers,
+        json={"name": "客厅主摄像头", "status": "ONLINE"},
+    )
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["name"] == "客厅主摄像头"
+    assert patched.json()["status"] == "ONLINE"
+    assert patched.json()["stream_url"] == stream_url
+    denied_patch = client.patch(
+        f"/api/v1/cameras/{camera_id}",
+        headers=family_headers,
+        json={"name": "越权修改"},
+    )
+    assert denied_patch.status_code == 403
+
+    removed = client.delete(
+        f"/api/v1/elders/{elder.id}/guardians/{seeded['family2'].id}",
+        headers=admin_headers,
+    )
+    assert removed.status_code == 204
+    assert client.get("/api/v1/cameras", headers=family2_headers).json() == []
+    assert [item["id"] for item in client.get("/api/v1/elders", headers=family2_headers).json()] == [
+        elder2.id
+    ]
+
+    second_camera = client.post(
+        "/api/v1/cameras",
+        headers=admin_headers,
+        json={"elder_id": elder2.id, "name": "卧室摄像头", "room_type": "BEDROOM"},
+    )
+    assert second_camera.status_code == 201
+    assert [item["id"] for item in client.get("/api/v1/cameras", headers=family_headers).json()] == [
+        camera_id
+    ]
+    assert [item["id"] for item in client.get("/api/v1/cameras", headers=family2_headers).json()] == [
+        second_camera.json()["id"]
+    ]
+    filtered = client.get(
+        "/api/v1/cameras", params={"elder_id": elder2.id}, headers=family2_headers
+    ).json()
+    assert [item["name"] for item in filtered] == ["卧室摄像头"]
+
+    wrong_role = client.post(
+        f"/api/v1/elders/{elder.id}/guardians",
+        headers=admin_headers,
+        json={"user_id": seeded["community"].id},
+    )
+    assert wrong_role.status_code == 403
+    assert wrong_role.json()["code"] == "FORBIDDEN_ROLE"
+
+    users = client.get("/api/v1/users", headers=admin_headers)
+    assert users.status_code == 200
+    assert {"admin1", "family1", "family2", "community1"} <= {
+        item["username"] for item in users.json()
+    }
+    assert client.get("/api/v1/users", headers=family_headers).status_code == 403
+
+
+def test_family_data_isolation(client, seeded):
+    admin_headers = _login(client, "admin1", "admin123")
+    family_headers = _login(client, "family1", "family123")
+    family2_headers = _login(client, "family2", "family123")
+    community_headers = _login(client, "community1", "community123")
+
+    event1 = _create_event(client, seeded["elder"].id)
+    event2 = _create_event(client, seeded["elder2"].id)
+
+    assert [item["id"] for item in client.get("/api/v1/events", headers=family_headers).json()] == [
+        event1["id"]
+    ]
+    assert [item["id"] for item in client.get("/api/v1/events", headers=family2_headers).json()] == [
+        event2["id"]
+    ]
+    assert len(client.get("/api/v1/events", headers=community_headers).json()) == 2
+    assert len(client.get("/api/v1/events", headers=admin_headers).json()) == 2
+
+    denied_detail = client.get(f"/api/v1/events/{event2['id']}", headers=family_headers)
+    assert denied_detail.status_code == 403
+    assert denied_detail.json()["code"] == "FORBIDDEN_DATA"
+    denied_snapshot = client.get(
+        f"/api/v1/events/{event2['id']}/snapshot", headers=family_headers
+    )
+    assert denied_snapshot.status_code == 403
+
+    voice1 = client.post(
+        f"/api/v1/events/{event1['id']}/voice-response",
+        headers=admin_headers,
+        json={"response_type": "HELP"},
+    ).json()
+    voice2 = client.post(
+        f"/api/v1/events/{event2['id']}/voice-response",
+        headers=admin_headers,
+        json={"response_type": "HELP"},
+    ).json()
+    alert1_id = voice1["alert"]["id"]
+    alert2_id = voice2["alert"]["id"]
+
+    denied_ack = client.post(f"/api/v1/alerts/{alert2_id}/acknowledge", headers=family_headers)
+    assert denied_ack.status_code == 403
+    assert denied_ack.json()["code"] == "FORBIDDEN_DATA"
+    ack1 = client.post(f"/api/v1/alerts/{alert1_id}/acknowledge", headers=family_headers)
+    assert ack1.status_code == 200
+    ack2 = client.post(f"/api/v1/alerts/{alert2_id}/acknowledge", headers=admin_headers)
+    assert ack2.status_code == 200
+    order1_id = ack1.json()["work_order"]["id"]
+    order2_id = ack2.json()["work_order"]["id"]
+
+    orders = client.get("/api/v1/work-orders", headers=family_headers).json()
+    assert [item["id"] for item in orders] == [order1_id]
+    denied_order = client.post(
+        f"/api/v1/work-orders/{order2_id}/accept", headers=family_headers
+    )
+    assert denied_order.status_code == 403
+    assert denied_order.json()["code"] == "FORBIDDEN_DATA"
+
+    denied_review = client.post(
+        f"/api/v1/events/{event2['id']}/review",
+        headers=family_headers,
+        json={"verdict": "TRUE_FALL"},
+    )
+    assert denied_review.status_code == 403
+    assert denied_review.json()["code"] == "FORBIDDEN_DATA"
+
+    summary1 = client.get("/api/v1/dashboard/summary", headers=family_headers).json()
+    assert summary1["events_total"] == 1
+    assert summary1["alerts_total"] == 1
+    assert summary1["work_orders_total"] == 1
+    summary_admin = client.get("/api/v1/dashboard/summary", headers=admin_headers).json()
+    assert summary_admin["events_total"] == 2
+    assert summary_admin["alerts_total"] == 2
+    assert summary_admin["work_orders_total"] == 2
+
+
 def test_auth_and_role_permissions(client, seeded):
     # 未登录访问受保护接口
     assert client.get("/api/v1/events").status_code == 401

@@ -48,6 +48,59 @@ class ElderOut(BaseModel):
     is_active: int
 
 
+class CameraCreate(BaseModel):
+    elder_id: int
+    name: str = Field(min_length=1, max_length=64)
+    room_type: Literal["LIVING_ROOM", "BEDROOM", "OTHER"] | None = None
+    stream_url: str | None = Field(default=None, max_length=512)
+    privacy_masked: int = Field(default=0, ge=0, le=1)
+    risk_zones: str | None = Field(default=None, max_length=2048)
+    status: Literal["ONLINE", "OFFLINE", "DISABLED"] = "OFFLINE"
+
+
+class CameraUpdate(BaseModel):
+    elder_id: int | None = None
+    name: str | None = Field(default=None, min_length=1, max_length=64)
+    room_type: Literal["LIVING_ROOM", "BEDROOM", "OTHER"] | None = None
+    stream_url: str | None = Field(default=None, max_length=512)
+    privacy_masked: int | None = Field(default=None, ge=0, le=1)
+    risk_zones: str | None = Field(default=None, max_length=2048)
+    status: Literal["ONLINE", "OFFLINE", "DISABLED"] | None = None
+
+
+class CameraOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    elder_id: int
+    name: str
+    room_type: str | None
+    stream_url: str | None
+    privacy_masked: int
+    risk_zones: str | None
+    status: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class GuardianCreate(BaseModel):
+    user_id: int
+    relation: str | None = Field(default=None, max_length=32)
+    is_primary: bool = False
+
+
+class GuardianOut(BaseModel):
+    id: int
+    elder_id: int
+    user_id: int
+    username: str
+    display_name: str
+    role: str
+    relation: str | None
+    is_primary: int
+    created_at: datetime
+
+
 class TokenOut(BaseModel):
     access_token: str
     token_type: str = "bearer"

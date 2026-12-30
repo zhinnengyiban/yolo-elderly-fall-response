@@ -171,6 +171,7 @@ def list_events(
     *,
     status: str | None = None,
     elder_id: int | None = None,
+    elder_ids: set[int] | None = None,
     limit: int = 100,
 ) -> list[FallEvent]:
     statement = select(FallEvent).order_by(FallEvent.detected_at.desc(), FallEvent.id.desc())
@@ -178,6 +179,10 @@ def list_events(
         statement = statement.where(FallEvent.status == status)
     if elder_id is not None:
         statement = statement.where(FallEvent.elder_id == elder_id)
+    if elder_ids is not None:
+        if not elder_ids:
+            return []
+        statement = statement.where(FallEvent.elder_id.in_(elder_ids))
     return list(db.scalars(statement.limit(max(1, min(limit, 500)))).all())
 
 

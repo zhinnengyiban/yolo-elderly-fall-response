@@ -8,7 +8,14 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import Alert, FallEvent, WorkOrder, WorkOrderLog
-from app.services.common import ServiceError, require_actor, require_event, require_order, resolve_now
+from app.services.common import (
+    ServiceError,
+    ensure_elder_access,
+    require_actor,
+    require_event,
+    require_order,
+    resolve_now,
+)
 
 ACTIVE_ROLES = {"FAMILY", "COMMUNITY", "ADMIN"}
 
@@ -55,9 +62,10 @@ def create_order_for_alert(db: Session, alert: Alert, actor_id: int, now: dateti
 def accept_order(db: Session, order_id: int, actor_id: int, now: datetime | None = None) -> WorkOrder:
     timestamp = resolve_now(now)
     order = require_order(db, order_id)
+    actor = require_actor(db, actor_id, ACTIVE_ROLES)
+    ensure_elder_access(db, actor, order.elder_id)
     if order.status != "PENDING":
         raise ServiceError(f"工单当前状态 {order.status} 不能接单", 409, "INVALID_ORDER_STATUS")
-    actor = require_actor(db, actor_id, ACTIVE_ROLES)
     alert = db.scalars(
         select(Alert).where(Alert.event_id == order.event_id).order_by(Alert.id.desc())
     ).first()
@@ -77,9 +85,10 @@ def accept_order(db: Session, order_id: int, actor_id: int, now: datetime | None
 def arrive_order(db: Session, order_id: int, actor_id: int, now: datetime | None = None) -> WorkOrder:
     timestamp = resolve_now(now)
     order = require_order(db, order_id)
+    actor = require_actor(db, actor_id, ACTIVE_ROLES)
+    ensure_elder_access(db, actor, order.elder_id)
     if order.status != "ACCEPTED":
         raise ServiceError(f"工单当前状态 {order.status} 不能确认到场", 409, "INVALID_ORDER_STATUS")
-    actor = require_actor(db, actor_id, ACTIVE_ROLES)
     previous = order.status
     order.status = "ARRIVED"
     order.arrived_at = timestamp
@@ -93,9 +102,10 @@ def arrive_order(db: Session, order_id: int, actor_id: int, now: datetime | None
 def start_order(db: Session, order_id: int, actor_id: int, now: datetime | None = None) -> WorkOrder:
     timestamp = resolve_now(now)
     order = require_order(db, order_id)
+    actor = require_actor(db, actor_id, ACTIVE_ROLES)
+    ensure_elder_access(db, actor, order.elder_id)
     if order.status != "ARRIVED":
         raise ServiceError(f"工单当前状态 {order.status} 不能开始处置", 409, "INVALID_ORDER_STATUS")
-    actor = require_actor(db, actor_id, ACTIVE_ROLES)
     previous = order.status
     order.status = "IN_PROGRESS"
     order.started_at = timestamp
@@ -114,12 +124,13 @@ def complete_order(
     now: datetime | None = None,
 ) -> WorkOrder:
     timestamp = resolve_now(now)
-    if not note or not note.strip():
-        raise ServiceError("完成工单必须填写处置结果", 422, "RESULT_NOTE_REQUIRED")
     order = require_order(db, order_id)
+    actor = require_actor(db, actor_id, ACTIVE_ROLES)
+    ensure_elder_access(db, actor, order.elder_id)
     if order.status != "IN_PROGRESS":
         raise ServiceError(f"工单当前状态 {order.status} 不能完成", 409, "INVALID_ORDER_STATUS")
-    actor = require_actor(db, actor_id, ACTIVE_ROLES)
+    if not note or not note.strip():
+        raise ServiceError("完成工单必须填写处置结果", 422, "RESULT_NOTE_REQUIRED")
     previous = order.status
     order.status = "COMPLETED"
     order.completed_at = timestamp
@@ -151,12 +162,13 @@ def cancel_order(
     now: datetime | None = None,
 ) -> WorkOrder:
     timestamp = resolve_now(now)
-    if not reason or not reason.strip():
-        raise ServiceError("取消工单必须填写原因", 422, "CANCEL_REASON_REQUIRED")
     order = require_order(db, order_id)
+    actor = require_actor(db, actor_id, ACTIVE_ROLES)
+    ensure_elder_access(db, actor, order.elder_id)
     if order.status not in {"PENDING", "ACCEPTED"}:
         raise ServiceError(f"工单当前状态 {order.status} 不能取消", 409, "INVALID_ORDER_STATUS")
-    actor = require_actor(db, actor_id, ACTIVE_ROLES)
+    if not reason or not reason.strip():
+        raise ServiceError("取消工单必须填写原因", 422, "CANCEL_REASON_REQUIRED")
     previous = order.status
     order.status = "CANCELLED"
     order.cancel_reason = reason.strip()

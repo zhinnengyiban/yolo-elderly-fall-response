@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
-from sqlalchemy import Date, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import Date, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -39,6 +39,37 @@ class Elder(Base):
     medical_notes: Mapped[str | None] = mapped_column(Text)
     living_type: Mapped[str | None] = mapped_column(String(32))
     is_active: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)
+
+
+class ElderGuardian(Base):
+    """老人-家属监护关系，家属账号只能访问已绑定老人的数据。"""
+
+    __tablename__ = "elder_guardians"
+    __table_args__ = (UniqueConstraint("elder_id", "user_id", name="uq_elder_guardians_elder_user"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    elder_id: Mapped[int] = mapped_column(ForeignKey("elders.id"), nullable=False, index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
+    relation: Mapped[str | None] = mapped_column(String(32))
+    is_primary: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
+
+
+class Camera(Base):
+    """摄像头点位档案，保存所属老人、房间类型、视频源和运行状态。"""
+
+    __tablename__ = "cameras"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    elder_id: Mapped[int] = mapped_column(ForeignKey("elders.id"), nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(64), nullable=False)
+    room_type: Mapped[str | None] = mapped_column(String(32))
+    stream_url: Mapped[str | None] = mapped_column(String(512))
+    privacy_masked: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    risk_zones: Mapped[str | None] = mapped_column(String(2048))
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="OFFLINE")
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)
 

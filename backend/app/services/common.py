@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import Alert, FallEvent, User, WorkOrder
+from app.models import Alert, ElderGuardian, FallEvent, User, WorkOrder
 from app.timeutils import to_naive_utc, utcnow
 
 
@@ -66,3 +67,24 @@ def require_actor(db: Session, actor_id: int, roles: set[str] | None = None) -> 
             "FORBIDDEN_ROLE",
         )
     return actor
+
+
+def accessible_elder_ids(db: Session, actor: User) -> set[int] | None:
+    """返回账号可访问的老人 ID 集合；None 表示不限制（管理员/社区人员）。
+
+    家属账号只拿到 elder_guardians 中明确绑定的老人，没有绑定则返回空集合。
+    """
+    if actor.role in {"ADMIN", "COMMUNITY"}:
+        return None
+    if actor.role != "FAMILY":
+        return set()
+    return set(
+        db.scalars(select(ElderGuardian.elder_id).where(ElderGuardian.user_id == actor.id)).all()
+    )
+
+
+def ensure_elder_access(db: Session, actor: User, elder_id: int) -> None:
+    """检查账号是否可访问指定老人的数据，不通过时抛出 403。"""
+    allowed = accessible_elder_ids(db, actor)
+    if allowed is not None and elder_id not in allowed:
+        raise ServiceError("当前账号无权访问该老人的数据", 403, "FORBIDDEN_DATA")

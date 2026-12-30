@@ -9,7 +9,14 @@ from sqlalchemy.orm import Session
 
 from app.config import FAMILY_ACK_TIMEOUT_SECONDS
 from app.models import Alert, AlertLog, FallEvent, WorkOrder
-from app.services.common import ServiceError, require_actor, require_alert, resolve_now
+from app.services.common import (
+    ServiceError,
+    ensure_elder_access,
+    require_actor,
+    require_alert,
+    require_event,
+    resolve_now,
+)
 from app.services.work_orders import create_order_for_alert
 
 
@@ -54,12 +61,14 @@ def acknowledge_alert(db: Session, alert_id: int, actor_id: int, now: datetime |
     """接警，并在同一事务中自动创建待接单处置工单。"""
     timestamp = resolve_now(now)
     alert = require_alert(db, alert_id)
+    allowed_roles = {"FAMILY", "ADMIN"} if alert.level == "FAMILY" else {"COMMUNITY", "ADMIN"}
+    actor = require_actor(db, actor_id, allowed_roles)
+    event = require_event(db, alert.event_id)
+    ensure_elder_access(db, actor, event.elder_id)
     if alert.status not in {"NOTIFIED", "ESCALATED"}:
         raise ServiceError(
             f"告警当前状态 {alert.status} 不能接警", 409, "INVALID_ALERT_STATUS"
         )
-    allowed_roles = {"FAMILY", "ADMIN"} if alert.level == "FAMILY" else {"COMMUNITY", "ADMIN"}
-    actor = require_actor(db, actor_id, allowed_roles)
     alert.status = "ACKNOWLEDGED"
     alert.acknowledged_at = timestamp
     alert.acknowledged_by = actor.id

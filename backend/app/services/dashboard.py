@@ -14,10 +14,19 @@ def _mean(values: list[float]) -> float | None:
     return round(sum(values) / len(values), 3) if values else None
 
 
-def dashboard_summary(db: Session) -> dict[str, object]:
-    events = list(db.scalars(select(FallEvent)).all())
-    alerts = list(db.scalars(select(Alert)).all())
-    orders = list(db.scalars(select(WorkOrder)).all())
+def dashboard_summary(db: Session, elder_ids: set[int] | None = None) -> dict[str, object]:
+    """统计看板；传入 elder_ids 时只统计这些老人的事件、告警和工单。"""
+    event_statement = select(FallEvent)
+    alert_statement = select(Alert).join(FallEvent, Alert.event_id == FallEvent.id)
+    order_statement = select(WorkOrder)
+    if elder_ids is not None:
+        allowed = list(elder_ids)
+        event_statement = event_statement.where(FallEvent.elder_id.in_(allowed))
+        alert_statement = alert_statement.where(FallEvent.elder_id.in_(allowed))
+        order_statement = order_statement.where(WorkOrder.elder_id.in_(allowed))
+    events = list(db.scalars(event_statement).all())
+    alerts = list(db.scalars(alert_statement).all())
+    orders = list(db.scalars(order_statement).all())
     reviewed = [event for event in events if event.is_true_fall is not None]
     true_fall = sum(1 for event in reviewed if event.is_true_fall == 1)
     false_alarm = sum(1 for event in reviewed if event.is_true_fall == 0)

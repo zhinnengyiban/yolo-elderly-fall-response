@@ -8,7 +8,13 @@ from sqlalchemy.orm import Session
 
 from app.models import EventReview
 from app.schemas import ReviewIn
-from app.services.common import ServiceError, require_actor, require_event, resolve_now
+from app.services.common import (
+    ServiceError,
+    ensure_elder_access,
+    require_actor,
+    require_event,
+    resolve_now,
+)
 
 
 def review_event(
@@ -20,7 +26,8 @@ def review_event(
 ) -> EventReview:
     timestamp = resolve_now(now)
     event = require_event(db, event_id)
-    require_actor(db, reviewer_id, {"ADMIN", "FAMILY", "COMMUNITY"})
+    actor = require_actor(db, reviewer_id, {"ADMIN", "FAMILY", "COMMUNITY"})
+    ensure_elder_access(db, actor, event.elder_id)
     if payload.verdict not in {"TRUE_FALL", "FALSE_ALARM"}:
         raise ServiceError("复核结论必须是 TRUE_FALL 或 FALSE_ALARM", 422, "INVALID_VERDICT")
     review = EventReview(

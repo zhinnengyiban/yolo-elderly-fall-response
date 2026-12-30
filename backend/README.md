@@ -27,8 +27,8 @@ uv pip install --python .venv\Scripts\python.exe `
 .venv\Scripts\python.exe scripts\seed_backend_demo.py
 ```
 
-输出会列出家属、社区人员、管理员和老人的 ID；登录后由令牌识别操作人，创建事件时使用 `elder_id`。
-演示账号：`admin1/admin123`、`family1/family123`、`community1/community123`。
+输出会列出账号、老人、监护关系和摄像头点位的 ID；登录后由令牌识别操作人，创建事件时使用 `elder_id`。
+演示账号：`admin1/admin123`、`family1/family123`、`family2/family123`、`community1/community123`。
 
 ## 启动接口
 
@@ -40,7 +40,7 @@ uv pip install --python .venv\Scripts\python.exe `
 健康检查：http://127.0.0.1:8010/health
 本地操作界面：http://127.0.0.1:8010/
 
-> 当前已有登录和 JWT 角色鉴权，但仍只适合本机演示；正式部署必须设置 `FALL_JWT_SECRET`，并补充数据级权限与 HTTPS。
+> 当前已有登录、JWT 角色鉴权和家属按监护关系的数据范围，但仍只适合本机演示；正式部署必须设置 `FALL_JWT_SECRET` 并启用 HTTPS。社区辖区范围和账号管理功能尚未实现。
 
 ## 测试
 
@@ -65,6 +65,20 @@ GET  /api/v1/dashboard/summary          统计看板
 ```
 
 `POST /api/v1/events` 可带可选的 `idempotency_key`（最长 128 字符）：相同键重复提交返回同一事件，用于检测端网络重试去重。
+
+## 摄像头与数据范围
+
+```text
+GET    /api/v1/cameras                         按可访问老人列出摄像头
+POST   /api/v1/cameras                         管理员新建摄像头点位
+PATCH  /api/v1/cameras/{id}                    管理员修改摄像头
+GET    /api/v1/users                           管理员查看账号列表
+GET    /api/v1/elders/{id}/guardians           管理员查看监护关系
+POST   /api/v1/elders/{id}/guardians           管理员新增或更新监护关系
+DELETE /api/v1/elders/{id}/guardians/{user_id} 管理员移除监护关系
+```
+
+家属账号只能访问 `elder_guardians` 中绑定的老人数据；事件、截图、告警接警、工单、复核和看板都会按该范围过滤。摄像头 `stream_url` 只对管理员返回。详见 [摄像头点位、监护关系与数据级权限](../docs/cameras-and-permissions.md)。
 
 服务启动后会在进程内运行后台调度器：超过语音确认截止时间仍无应答时自动标记 `NO_RESPONSE` 并生成家属告警，家属超过接警时间仍未接警时自动升级社区。调度间隔和超时时间可用环境变量调整：
 

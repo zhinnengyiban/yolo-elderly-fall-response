@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Any
 
-from fastapi import Depends, FastAPI, Query
+from fastapi import Depends, FastAPI, Query, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
@@ -20,11 +20,16 @@ from app.models import Elder, FallEvent, User, WorkOrder
 from app.schemas import (
     AcknowledgeResult,
     AlertOut,
+    CameraCreate,
+    CameraOut,
+    CameraUpdate,
     DashboardOut,
     ElderOut,
     EventCreate,
     EventDetailOut,
     EventOut,
+    GuardianCreate,
+    GuardianOut,
     LoginIn,
     ReviewIn,
     ReviewOut,
@@ -38,9 +43,16 @@ from app.schemas import (
 )
 from app.services.alerts import acknowledge_alert, escalate_alert, escalate_overdue
 from app.services.auth import authenticate_user, create_access_token, decode_access_token
-from app.services.common import ServiceError, require_event
+from app.services.cameras import create_camera, list_cameras, update_camera
+from app.services.common import (
+    ServiceError,
+    accessible_elder_ids,
+    ensure_elder_access,
+    require_event,
+)
 from app.services.dashboard import dashboard_summary
 from app.services.events import create_event, event_detail_data, list_events, submit_voice_response
+from app.services.guardians import add_guardian, list_guardians, remove_guardian
 from app.services.reviews import review_event
 from app.services.scheduler import scheduler_loop
 from app.services.work_orders import (
@@ -115,6 +127,14 @@ def require_roles(*roles: str):
     return dependency
 
 
+def camera_out(camera, current_user: User) -> CameraOut:
+    """非管理员响应中隐藏视频源地址，避免泄露 RTSP 账号口令。"""
+    data = CameraOut.model_validate(camera)
+    if current_user.role != "ADMIN":
+        data.stream_url = None
+    return data
+
+
 @app.get("/", include_in_schema=False)
 def index_page() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html")
@@ -144,8 +164,103 @@ def list_elders_api(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[ElderOut]:
-    elders = db.scalars(select(Elder).order_by(Elder.id)).all()
-    return [ElderOut.model_validate(elder) for elder in elders]
+    statement = select(Elder).order_by(Elder.id)
+    allowed = accessible_elder_ids(db, current_user)
+    if allowed is not None:
+        if not allowed:
+            return []
+        statement = statement.where(Elder.id.in_(allowed))
+    return [ElderOut.model_validate(elder) for elder in db.scalars(statement).all()]
+
+
+@app.get("/api/v1/elders/{elder_id}", response_model=ElderOut)
+def get_elder_api(
+    elder_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> ElderOut:
+    elder = db.get(Elder, elder_id)
+    if elder is None:
+        raise ServiceError(f"老人档案 {elder_id} 不存在", 404, "ELDER_NOT_FOUND")
+    ensure_elder_access(db, current_user, elder.id)
+    return ElderOut.model_validate(elder)
+
+
+@app.get("/api/v1/users", response_model=list[UserOut])
+def list_users_api(
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db),
+) -> list[UserOut]:
+    users = db.scalars(select(User).order_by(User.id)).all()
+    return [UserOut.model_validate(user) for user in users]
+
+
+@app.get("/api/v1/cameras", response_model=list[CameraOut])
+def list_cameras_api(
+    elder_id: int | None = None,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[CameraOut]:
+    cameras = list_cameras(db, current_user, elder_id=elder_id)
+    return [camera_out(camera, current_user) for camera in cameras]
+
+
+@app.post("/api/v1/cameras", response_model=CameraOut, status_code=201)
+def create_camera_api(
+    payload: CameraCreate,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db),
+) -> CameraOut:
+    return camera_out(create_camera(db, payload, current_user.id), current_user)
+
+
+@app.patch("/api/v1/cameras/{camera_id}", response_model=CameraOut)
+def update_camera_api(
+    camera_id: int,
+    payload: CameraUpdate,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db),
+) -> CameraOut:
+    return camera_out(update_camera(db, camera_id, payload, current_user.id), current_user)
+
+
+@app.get("/api/v1/elders/{elder_id}/guardians", response_model=list[GuardianOut])
+def list_guardians_api(
+    elder_id: int,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db),
+) -> list[GuardianOut]:
+    return [
+        GuardianOut.model_validate(item)
+        for item in list_guardians(db, elder_id, current_user.id)
+    ]
+
+
+@app.post(
+    "/api/v1/elders/{elder_id}/guardians",
+    response_model=GuardianOut,
+    status_code=201,
+)
+def add_guardian_api(
+    elder_id: int,
+    payload: GuardianCreate,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db),
+) -> GuardianOut:
+    return GuardianOut.model_validate(
+        add_guardian(db, elder_id, payload, current_user.id)
+    )
+
+
+@app.delete("/api/v1/elders/{elder_id}/guardians/{user_id}", status_code=204)
+def remove_guardian_api(
+    elder_id: int,
+    user_id: int,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db),
+) -> Response:
+    remove_guardian(db, elder_id, user_id, current_user.id)
+    return Response(status_code=204)
 
 
 @app.post("/api/v1/events", response_model=EventOut, status_code=201)
@@ -165,9 +280,16 @@ def list_events_api(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[EventOut]:
+    allowed = accessible_elder_ids(db, current_user)
     return [
         EventOut.model_validate(event)
-        for event in list_events(db, status=status, elder_id=elder_id, limit=limit)
+        for event in list_events(
+            db,
+            status=status,
+            elder_id=elder_id,
+            elder_ids=allowed,
+            limit=limit,
+        )
     ]
 
 
@@ -179,6 +301,7 @@ def event_detail_api(
 ) -> EventDetailOut:
     data = event_detail_data(db, event_id)
     event = data["event"]
+    ensure_elder_access(db, current_user, event.elder_id)
     confirmation = data["voice_confirmation"]
     alerts = data["alerts"]
     order = data["work_order"]
@@ -201,6 +324,7 @@ def event_snapshot_api(
     db: Session = Depends(get_db),
 ) -> FileResponse:
     event = require_event(db, event_id)
+    ensure_elder_access(db, current_user, event.elder_id)
     if not event.snapshot_path:
         raise ServiceError("该事件没有截图", 404, "SNAPSHOT_NOT_FOUND")
     candidate = Path(event.snapshot_path)
@@ -262,7 +386,13 @@ def list_work_orders_api(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[WorkOrderOut]:
-    orders = db.scalars(select(WorkOrder).order_by(WorkOrder.id.desc())).all()
+    statement = select(WorkOrder).order_by(WorkOrder.id.desc())
+    allowed = accessible_elder_ids(db, current_user)
+    if allowed is not None:
+        if not allowed:
+            return []
+        statement = statement.where(WorkOrder.elder_id.in_(allowed))
+    orders = db.scalars(statement).all()
     return [WorkOrderOut.model_validate(order) for order in orders]
 
 
@@ -332,4 +462,4 @@ def dashboard_summary_api(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    return dashboard_summary(db)
+    return dashboard_summary(db, elder_ids=accessible_elder_ids(db, current_user))

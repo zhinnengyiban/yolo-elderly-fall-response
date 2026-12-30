@@ -45,6 +45,9 @@ def seeded(db):
     family = models.User(
         username="family1", display_name="家属", role="FAMILY", password_hash=hash_password("family123")
     )
+    family2 = models.User(
+        username="family2", display_name="家属二", role="FAMILY", password_hash=hash_password("family123")
+    )
     community = models.User(
         username="community1",
         display_name="社区人员",
@@ -55,11 +58,29 @@ def seeded(db):
         username="admin1", display_name="管理员", role="ADMIN", password_hash=hash_password("admin123")
     )
     elder = models.Elder(name="测试老人")
-    db.add_all([family, community, admin, elder])
+    elder2 = models.Elder(name="测试老人二")
+    db.add_all([family, family2, community, admin, elder, elder2])
+    db.flush()
+    guardian = models.ElderGuardian(
+        elder_id=elder.id, user_id=family.id, relation="子女", is_primary=1
+    )
+    guardian2 = models.ElderGuardian(
+        elder_id=elder2.id, user_id=family2.id, relation="子女", is_primary=1
+    )
+    db.add_all([guardian, guardian2])
     db.commit()
-    for item in (family, community, admin, elder):
+    for item in (family, family2, community, admin, elder, elder2, guardian, guardian2):
         db.refresh(item)
-    return {"family": family, "community": community, "admin": admin, "elder": elder}
+    return {
+        "family": family,
+        "family2": family2,
+        "community": community,
+        "admin": admin,
+        "elder": elder,
+        "elder2": elder2,
+        "guardian": guardian,
+        "guardian2": guardian2,
+    }
 
 
 @pytest.fixture
