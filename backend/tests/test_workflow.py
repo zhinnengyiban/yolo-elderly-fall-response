@@ -223,13 +223,27 @@ def test_automatic_voice_timeout_and_family_escalation(db, seeded):
 
     # 截止时间之前不产生任何自动动作
     result = run_timeout_scan(db, now=t0 + timedelta(seconds=5))
-    assert result == {"voice_timeouts": 0, "alerts_escalated": 0, "sessions_expired": 0}
+    assert result == {
+        "voice_timeouts": 0,
+        "alerts_escalated": 0,
+        "sessions_expired": 0,
+        "notifications_sent": 0,
+        "notifications_retrying": 0,
+        "notifications_failed": 0,
+    }
     db.expire_all()
     assert db.get(FallEvent, event.id).status == "AWAITING_RESPONSE"
 
     # 截止时间之后，后台扫描自动标记无应答并创建家属告警
     result = run_timeout_scan(db, now=t0 + timedelta(seconds=16))
-    assert result == {"voice_timeouts": 1, "alerts_escalated": 0, "sessions_expired": 0}
+    assert result == {
+        "voice_timeouts": 1,
+        "alerts_escalated": 0,
+        "sessions_expired": 0,
+        "notifications_sent": 0,
+        "notifications_retrying": 0,
+        "notifications_failed": 0,
+    }
     db.expire_all()
     refreshed = db.get(FallEvent, event.id)
     assert refreshed is not None and refreshed.status == "ALARMING"
@@ -243,7 +257,14 @@ def test_automatic_voice_timeout_and_family_escalation(db, seeded):
 
     # 家属继续未接警，下一轮扫描自动升级社区
     result = run_timeout_scan(db, now=t0 + timedelta(seconds=77))
-    assert result == {"voice_timeouts": 0, "alerts_escalated": 1, "sessions_expired": 0}
+    assert result == {
+        "voice_timeouts": 0,
+        "alerts_escalated": 1,
+        "sessions_expired": 0,
+        "notifications_sent": 0,
+        "notifications_retrying": 0,
+        "notifications_failed": 0,
+    }
     db.expire_all()
     escalated = db.get(Alert, alert.id)
     assert escalated is not None
@@ -255,7 +276,14 @@ def test_automatic_voice_timeout_and_family_escalation(db, seeded):
 
     # 已处理的事件不会重复生成告警
     result = run_timeout_scan(db, now=t0 + timedelta(seconds=120))
-    assert result == {"voice_timeouts": 0, "alerts_escalated": 0, "sessions_expired": 0}
+    assert result == {
+        "voice_timeouts": 0,
+        "alerts_escalated": 0,
+        "sessions_expired": 0,
+        "notifications_sent": 0,
+        "notifications_retrying": 0,
+        "notifications_failed": 0,
+    }
     assert len(db.scalars(select(Alert).where(Alert.event_id == event.id)).all()) == 1
 
 

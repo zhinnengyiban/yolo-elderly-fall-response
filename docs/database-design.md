@@ -4,7 +4,7 @@
 
 第一版使用 SQLite，开启外键约束和 WAL 模式，便于本地部署和备份。表结构不依赖 SQLite 独有语法，后续可迁移到 MySQL。
 
-> 实现说明（当前原型）：已实现 `users`、`elders`、`fall_events`、`voice_confirmations`、`alerts`、`alert_logs`、`work_orders`、`work_order_logs`、`event_reviews`、检测端幂等表 `event_idempotency_keys`、`cameras`、`detection_sessions`、`elder_guardians` 和 `contacts`；`system_configs` 仍未实现。`fall_events.camera_id`、`session_id` 在当前 SQLite 原型中仍是整数逻辑关联，没有建数据库外键。本文其余内容保留为完整设计目标。
+> 实现说明（当前原型）：已实现 `users`、`elders`、`fall_events`、`voice_confirmations`、`alerts`、`alert_logs`、`work_orders`、`work_order_logs`、`event_reviews`、检测端幂等表 `event_idempotency_keys`、`cameras`、`detection_sessions`、`elder_guardians`、`contacts` 和通知发件箱 `notification_outbox`；`system_configs` 仍未实现。`fall_events.camera_id`、`session_id` 在当前 SQLite 原型中仍是整数逻辑关联，没有建数据库外键。本文其余内容保留为完整设计目标。
 
 总体约定：
 
@@ -289,6 +289,28 @@ media.retention_days            媒体保存天数
 | created_at | DATETIME | NOT NULL | 创建时间 |
 
 相同 `key` 再次提交时返回已经关联的事件；该表不改变事件状态机，也不替代按摄像头/老人的时间窗去重。
+
+### 3.16 notification_outbox 通知发件箱（原型扩展）
+
+用于 Webhook 通知的可靠投递和失败重试。
+
+| 字段 | 类型 | 约束 | 说明 |
+|---|---|---|---|
+| id | INTEGER | PK | 主键 |
+| alert_id | INTEGER | NOT NULL, FK alerts(id) | 关联告警 |
+| event_id | INTEGER | NOT NULL, FK fall_events(id) | 关联事件 |
+| channel | TEXT | NOT NULL, DEFAULT 'WEBHOOK' | 通知通道 |
+| kind | TEXT | NOT NULL | ALERT_CREATED/ALERT_ESCALATED |
+| target | TEXT | NOT NULL | 当前投递地址（不在查询接口返回） |
+| payload | TEXT | NOT NULL | 入队时生成的 JSON 载荷 |
+| status | TEXT | NOT NULL, DEFAULT 'PENDING' | PENDING/SENT/FAILED |
+| attempts | INTEGER | NOT NULL, DEFAULT 0 | 已尝试次数 |
+| last_error | TEXT | NULL | 最近一次投递失败原因 |
+| next_attempt_at | DATETIME | NULL | 下次允许尝试时间 |
+| created_at | DATETIME | NOT NULL | 入队时间 |
+| sent_at | DATETIME | NULL | 成功投递时间 |
+
+`payload` 保存发送时的通知快照；成功和失败尝试都追加到 `alert_logs`，日志只记录目标主机而不记录完整 URL。
 
 ## 4. 关键约束
 

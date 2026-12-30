@@ -30,6 +30,7 @@
 | [实时摄像头/RTSP 流检测与事件去重](docs/realtime-stream.md) | 流式输入、滚动缓冲、冷却、重连、幂等键与验证结果 |
 | [摄像头点位、监护关系与数据级权限](docs/cameras-and-permissions.md) | 摄像头档案、老人-家属绑定、角色数据范围与管理接口 |
 | [检测会话、心跳与异常状态恢复](docs/detection-sessions.md) | 检测会话生命周期、心跳、超时恢复、工作进程指标与接口 |
+| [本地 Webhook 告警通知](docs/webhook-notifications.md) | 通知发件箱、Webhook 投递、失败重试、本地接收器与验证 |
 | [账号、老人档案与紧急联系人管理](docs/profile-management.md) | 管理员创建/停用账号、老人建档、联系人配置及数据范围衔接 |
 | [本地操作界面与登录鉴权](docs/local-ui-auth.md) | JWT 登录、角色权限、单页界面功能与运行验证 |
 
@@ -90,6 +91,9 @@ python scripts/detection_worker.py \
 # 初始化后端演示数据并运行接口测试
 python scripts/seed_backend_demo.py
 python -m pytest backend/tests -q
+
+# 启动本地 Webhook 接收器（验证告警通知；启动后端前设置 FALL_NOTIFY_WEBHOOK_URL）
+python scripts/local_webhook_receiver.py --port 8765
 ```
 
 后端服务启动方式见 [backend/README.md](backend/README.md)，接口文档在本地启动后的 `/docs`。

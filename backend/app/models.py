@@ -89,6 +89,26 @@ class DetectionSession(Base):
     error_message: Mapped[str | None] = mapped_column(Text)
 
 
+class NotificationOutbox(Base):
+    """告警通知发件箱：保存 Webhook 投递目标、请求体、重试状态和结果。"""
+
+    __tablename__ = "notification_outbox"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    alert_id: Mapped[int] = mapped_column(ForeignKey("alerts.id"), nullable=False, index=True)
+    event_id: Mapped[int] = mapped_column(ForeignKey("fall_events.id"), nullable=False, index=True)
+    channel: Mapped[str] = mapped_column(String(16), nullable=False, default="WEBHOOK")
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    target: Mapped[str] = mapped_column(String(512), nullable=False)
+    payload: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="PENDING", index=True)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    last_error: Mapped[str | None] = mapped_column(Text)
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
 class Contact(Base):
     """老人紧急联系人；当前保存配置，尚未接入实际电话/短信通知。"""
 

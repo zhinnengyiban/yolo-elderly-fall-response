@@ -40,6 +40,7 @@ from app.schemas import (
     GuardianCreate,
     GuardianOut,
     LoginIn,
+    NotificationOutboxOut,
     ReviewIn,
     ReviewOut,
     TokenOut,
@@ -72,6 +73,7 @@ from app.services.detection_sessions import (
 from app.services.elders import create_elder, get_elder, list_elders, update_elder
 from app.services.events import create_event, event_detail_data, list_events, submit_voice_response
 from app.services.guardians import add_guardian, list_guardians, remove_guardian
+from app.services.notifications import list_notifications
 from app.services.reviews import review_event
 from app.services.scheduler import scheduler_loop
 from app.services.users import create_user, list_users, update_user
@@ -330,6 +332,19 @@ def stop_detection_session_api(
     return DetectionSessionOut.model_validate(
         stop_session(db, session_id, payload, current_user.id)
     )
+
+
+@app.get("/api/v1/notifications", response_model=list[NotificationOutboxOut])
+def list_notifications_api(
+    status: str | None = None,
+    limit: int = Query(default=100, ge=1, le=500),
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db),
+) -> list[NotificationOutboxOut]:
+    return [
+        NotificationOutboxOut.model_validate(item)
+        for item in list_notifications(db, current_user.id, status=status, limit=limit)
+    ]
 
 
 @app.get("/api/v1/elders/{elder_id}/guardians", response_model=list[GuardianOut])

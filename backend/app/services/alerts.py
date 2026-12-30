@@ -17,6 +17,7 @@ from app.services.common import (
     require_event,
     resolve_now,
 )
+from app.services.notifications import enqueue_webhook_notification
 from app.services.work_orders import create_order_for_alert
 
 
@@ -54,6 +55,7 @@ def create_alert_for_event(
         )
     )
     db.flush()
+    enqueue_webhook_notification(db, alert, event, "ALERT_CREATED", now=timestamp)
     return alert
 
 
@@ -125,6 +127,8 @@ def escalate_alert(
             created_at=timestamp,
         )
     )
+    event = require_event(db, alert.event_id)
+    enqueue_webhook_notification(db, alert, event, "ALERT_ESCALATED", now=timestamp)
     db.commit()
     db.refresh(alert)
     return alert
@@ -157,6 +161,11 @@ def escalate_overdue(db: Session, now: datetime | None = None) -> list[Alert]:
                 created_at=timestamp,
             )
         )
+        event = db.get(FallEvent, alert.event_id)
+        if event is not None:
+            enqueue_webhook_notification(
+                db, alert, event, "ALERT_ESCALATED", now=timestamp
+            )
     if alerts:
         db.commit()
         for alert in alerts:

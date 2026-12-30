@@ -107,12 +107,22 @@ POST /api/v1/detection-sessions/{id}/stop          以 STOPPED/FAILED 结束会�
 
 工作进程正常退出时结束会话；进程被强制终止后，后台调度器会把心跳超时的会话标记为 `FAILED` 并恢复摄像头离线。详见 [检测会话、心跳与异常状态恢复](../docs/detection-sessions.md)。
 
+Webhook 告警通知：
+
+```text
+GET /api/v1/notifications             管理员查看通知发件箱，可按状态过滤
+```
+
+在启动后端前设置 `FALL_NOTIFY_WEBHOOK_URL` 后，告警创建和升级会写入发件箱并由调度器投递；失败按退避重试。可先运行 `scripts/local_webhook_receiver.py --port 8765` 作为本地接收器。详见 [本地 Webhook 告警通知](../docs/webhook-notifications.md)。
+
 服务启动后会在进程内运行后台调度器：超过语音确认截止时间仍无应答时自动标记 `NO_RESPONSE` 并生成家属告警，家属超过接警时间仍未接警时自动升级社区。调度间隔和超时时间可用环境变量调整：
 
 ```powershell
 $env:FALL_VOICE_TIMEOUT_SECONDS = "15"       # 语音确认等待秒数
 $env:FALL_FAMILY_ACK_TIMEOUT_SECONDS = "60"  # 家属接警超时秒数
 $env:FALL_SESSION_HEARTBEAT_TIMEOUT_SECONDS = "30"  # 检测会话心跳超时秒数
+$env:FALL_NOTIFY_WEBHOOK_URL = "http://127.0.0.1:8765/hook"  # Webhook 地址，留空关闭
+$env:FALL_NOTIFY_MAX_ATTEMPTS = "3"          # Webhook 最大投递次数
 $env:FALL_SCHEDULER_INTERVAL_SECONDS = "2"   # 扫描间隔秒数
 $env:FALL_SCHEDULER_ENABLED = "1"            # 设为 0 可关闭
 ```

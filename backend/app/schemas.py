@@ -150,6 +150,22 @@ class DetectionSessionOut(BaseModel):
     error_message: str | None
 
 
+class NotificationOutboxOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    alert_id: int
+    event_id: int
+    channel: str
+    kind: str
+    status: str
+    attempts: int
+    last_error: str | None
+    next_attempt_at: datetime | None
+    created_at: datetime
+    sent_at: datetime | None
+
+
 class ContactCreate(BaseModel):
     name: str = Field(min_length=1, max_length=64)
     phone: str = Field(min_length=5, max_length=32)
