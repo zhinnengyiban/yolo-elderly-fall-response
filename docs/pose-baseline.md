@@ -57,6 +57,8 @@ uv pip install --python .venv\Scripts\python.exe `
 - `datasets/processed/urfall_pose/yolo11n-pose_stride3_conf025.jsonl`
 - `datasets/processed/urfall_pose/yolo11n-pose_stride3_conf025.summary.json`
 
+补充对比：将姿态阈值降到 0.15 后，可读帧仍为 4004，检出帧增加到 3539（88.39%），平均 9.19 ms/帧，总耗时 41.76 秒。后续跌倒规则采用 0.15 的阈值，事件级结果见 [跌倒规则原型与事件级评估](fall-rule-eval.md)。
+
 ## 4. 按事件阶段的检出情况
 
 按 `manifest.draft.csv` 的初稿时间分段统计（帧级有人/无人）：

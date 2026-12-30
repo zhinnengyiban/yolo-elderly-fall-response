@@ -24,6 +24,7 @@
 | [数据集方案与标注规范](docs/dataset-plan.md) | 数据来源、COCO-17 标注规则、划分与质检 |
 | [ODPlatform 对接说明](docs/odplatform-alignment.md) | 平台底座边界、当前扩展与后续实现分工 |
 | [姿态检测基线记录](docs/pose-baseline.md) | 预训练 YOLO-Pose 全量 70 段视频的检出率与阶段统计 |
+| [跌倒规则原型与事件级评估](docs/fall-rule-eval.md) | 头部骤降、横向姿态、持续确认规则、阈值对比与探索性结果 |
 
 ## 目录结构
 
@@ -55,6 +56,12 @@ python scripts/run_pose_inference.py \
     --videos-dir ../ODPlatform/data/raw/urfall \
     --output ../datasets/processed/urfall_pose/pose.jsonl \
     --weights models/pretrained/yolo11n-pose.pt --stride 3 --conf 0.25
+
+# 事件级跌倒规则评估
+python scripts/evaluate_fall_rule.py \
+    --pose-jsonl ../datasets/processed/urfall_pose/yolo11n-pose_stride3_conf015.jsonl \
+    --manifest ../ODPlatform/runs/urfall/manifest/20261229-195804-a445/manifest.draft.csv \
+    --output-dir ../datasets/processed/urfall_rule/rule_conf015
 ```
 
 脚本只依赖 Python 标准库，无需安装 ultralytics 或 opencv。
