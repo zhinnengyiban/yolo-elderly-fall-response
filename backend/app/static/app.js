@@ -6,7 +6,12 @@ const state = {
   cameras: [],
   users: [],
   guardians: [],
+  contacts: [],
   editingCameraId: null,
+  editingUserId: null,
+  editingElderId: null,
+  editingContactId: null,
+  manageSection: "devices",
   selectedEventId: null,
   currentDetail: null,
   refreshTimer: null,
@@ -46,6 +51,9 @@ const ROLE_TEXT = { ADMIN: "管理员", FAMILY: "家属", COMMUNITY: "社区人�
 const ALERT_LEVEL = { FAMILY: "家属", COMMUNITY: "社区" };
 const CAMERA_STATUS_TEXT = { ONLINE: "在线", OFFLINE: "离线", DISABLED: "已停用" };
 const ROOM_TEXT = { LIVING_ROOM: "客厅", BEDROOM: "卧室", OTHER: "其他" };
+const GENDER_TEXT = { MALE: "男", FEMALE: "女", UNKNOWN: "未知" };
+const LIVING_TEXT = { ALONE: "独居", FAMILY: "与家人同住", COMMUNITY: "社区照护" };
+const CHANNEL_TEXT = { IN_APP: "站内", SMS: "短信（仅配置）", PHONE: "电话（仅配置）" };
 
 const $ = (id) => document.getElementById(id);
 
@@ -155,7 +163,12 @@ function clearSession() {
   state.cameras = [];
   state.users = [];
   state.guardians = [];
+  state.contacts = [];
   state.editingCameraId = null;
+  state.editingUserId = null;
+  state.editingElderId = null;
+  state.editingContactId = null;
+  state.manageSection = "devices";
   state.currentDetail = null;
   state.selectedEventId = null;
   sessionStorage.removeItem("fall_token");
@@ -177,8 +190,15 @@ async function showApp() {
       : "点击事件查看语音确认、告警和工单";
   $("view-tabs").classList.toggle("hidden", state.user.role !== "ADMIN");
   await loadElders();
+  if (state.user.role === "ADMIN") {
+    resetCameraForm();
+    resetUserForm();
+    resetElderForm();
+    resetContactForm();
+  }
   await refreshAll();
   await showView("events");
+  showManageSection("devices");
   if (state.refreshTimer) clearInterval(state.refreshTimer);
   state.refreshTimer = setInterval(() => {
     if (state.token) refreshAll().catch(() => {});
@@ -190,7 +210,7 @@ async function loadElders() {
   const options = state.elders
     .map((elder) => `<option value="${elder.id}">${escapeHtml(elder.name)}（ID ${elder.id}）</option>`)
     .join("");
-  for (const id of ["create-elder", "camera-elder", "guardian-elder"]) {
+  for (const id of ["create-elder", "camera-elder", "guardian-elder", "contact-elder"]) {
     const select = $(id);
     if (!select) continue;
     const previous = select.value;
@@ -210,11 +230,24 @@ async function showView(view) {
   $("manage-view").classList.toggle("hidden", view !== "manage");
   $("tab-events").classList.toggle("active", view === "events");
   $("tab-manage").classList.toggle("active", view === "manage");
-  if (view === "manage") await loadManageData();
+  if (view === "manage") {
+    showManageSection(state.manageSection);
+    await loadManageData();
+  }
+}
+
+function showManageSection(section) {
+  const people = section === "people";
+  state.manageSection = people ? "people" : "devices";
+  $("manage-devices").classList.toggle("hidden", people);
+  $("manage-people").classList.toggle("hidden", !people);
+  $("manage-tab-devices").classList.toggle("active", !people);
+  $("manage-tab-people").classList.toggle("active", people);
 }
 
 async function loadManageData() {
   if (!state.user || state.user.role !== "ADMIN") return;
+  await loadElders();
   const [cameras, users] = await Promise.all([
     apiJson("/api/v1/cameras"),
     apiJson("/api/v1/users"),
@@ -223,7 +256,9 @@ async function loadManageData() {
   state.users = users;
   populateGuardianUserSelect();
   renderCameraList();
-  await loadGuardians();
+  renderUserList();
+  renderElderList();
+  await Promise.all([loadGuardians(), loadContacts()]);
 }
 
 async function loadGuardians() {
@@ -235,6 +270,17 @@ async function loadGuardians() {
   }
   state.guardians = await apiJson(`/api/v1/elders/${elderId}/guardians`);
   renderGuardianList();
+}
+
+async function loadContacts() {
+  const elderId = Number($("contact-elder").value);
+  if (!elderId) {
+    state.contacts = [];
+    renderContactList();
+    return;
+  }
+  state.contacts = await apiJson(`/api/v1/elders/${elderId}/contacts`);
+  renderContactList();
 }
 
 function populateGuardianUserSelect() {
@@ -286,6 +332,68 @@ function renderGuardianList() {
           <div class="manage-meta">关系：${escapeHtml(guardian.relation || "未填写")}</div>
         </div>
         <button class="action-btn danger" data-action="remove-guardian" data-user-id="${guardian.user_id}">移除</button>
+      </div>`,
+    )
+    .join("");
+}
+
+function renderUserList() {
+  const list = $("user-list");
+  if (!state.users.length) {
+    list.innerHTML = `<p class="empty-inline">暂无账号。</p>`;
+    return;
+  }
+  list.innerHTML = state.users
+    .map((user) => {
+      const self = state.user && user.id === state.user.id;
+      const roleBadge = badge(ROLE_TEXT[user.role] || user.role, user.role === "ADMIN" ? "blue" : "");
+      const activeBadge = badge(user.is_active ? "启用" : "停用", user.is_active ? "good" : "");
+      return `<div class="manage-item">
+        <div>
+          <div><strong>${escapeHtml(user.display_name)}</strong> <span class="muted">${escapeHtml(user.username)}</span> ${roleBadge} ${activeBadge}${self ? ` ${badge("当前账号")}` : ""}</div>
+          <div class="manage-meta">电话：${escapeHtml(user.phone || "未填写")} · ID ${user.id}</div>
+        </div>
+        <button class="action-btn" data-action="edit-user" data-user-id="${user.id}">编辑</button>
+      </div>`;
+    })
+    .join("");
+}
+
+function renderElderList() {
+  const list = $("elder-list");
+  if (!state.elders.length) {
+    list.innerHTML = `<p class="empty-inline">暂无老人档案，可在上方新增。</p>`;
+    return;
+  }
+  list.innerHTML = state.elders
+    .map((elder) => {
+      const genderText = elder.gender ? GENDER_TEXT[elder.gender] || elder.gender : "未填写";
+      const livingText = elder.living_type ? LIVING_TEXT[elder.living_type] || elder.living_type : "未填写";
+      return `<div class="manage-item">
+        <div>
+          <div><strong>${escapeHtml(elder.name)}</strong> ${badge(elder.is_active ? "在管" : "停用", elder.is_active ? "good" : "")}</div>
+          <div class="manage-meta">ID ${elder.id} · 性别：${escapeHtml(genderText)} · 居住方式：${escapeHtml(livingText)} · 地址：${escapeHtml(elder.address || "未填写")}</div>
+        </div>
+        <button class="action-btn" data-action="edit-elder" data-elder-id="${elder.id}">编辑</button>
+      </div>`;
+    })
+    .join("");
+}
+
+function renderContactList() {
+  const list = $("contact-list");
+  if (!state.contacts.length) {
+    list.innerHTML = `<p class="empty-inline">当前老人还没有紧急联系人。</p>`;
+    return;
+  }
+  list.innerHTML = state.contacts
+    .map(
+      (contact) => `<div class="manage-item">
+        <div>
+          <div><strong>${escapeHtml(contact.name)}</strong> ${badge(`优先级 ${contact.priority}`, "blue")} ${badge(contact.is_active ? "启用" : "停用", contact.is_active ? "good" : "")}</div>
+          <div class="manage-meta">电话：${escapeHtml(contact.phone)} · 关系：${escapeHtml(contact.relation || "未填写")} · 渠道：${escapeHtml(CHANNEL_TEXT[contact.notify_channel] || contact.notify_channel)}</div>
+        </div>
+        <button class="action-btn" data-action="edit-contact" data-contact-id="${contact.id}">编辑</button>
       </div>`,
     )
     .join("");
@@ -359,6 +467,185 @@ async function handleGuardianSubmit(event) {
   $("guardian-relation").value = "";
   $("guardian-primary").checked = false;
   await loadGuardians();
+}
+
+function resetUserForm() {
+  $("user-form").reset();
+  $("user-role").value = "FAMILY";
+  $("user-role").disabled = false;
+  $("user-active").value = "1";
+  $("user-active").disabled = true;
+  $("user-username").disabled = false;
+  $("user-password").required = true;
+  $("user-password").value = "";
+  $("user-submit").textContent = "新增账号";
+  $("user-cancel").classList.add("hidden");
+  state.editingUserId = null;
+}
+
+function startEditUser(userId) {
+  const user = state.users.find((item) => item.id === userId);
+  if (!user) return;
+  const editingUserId = user.id;
+  state.editingUserId = editingUserId;
+  $("user-username").value = user.username;
+  $("user-username").disabled = true;
+  $("user-display-name").value = user.display_name;
+  $("user-role").value = user.role;
+  $("user-active").value = String(user.is_active);
+  $("user-phone").value = user.phone || "";
+  $("user-password").value = "";
+  $("user-password").required = false;
+  const isSelf = state.user && editingUserId === state.user.id;
+  $("user-role").disabled = isSelf;
+  $("user-active").disabled = isSelf;
+  $("user-submit").textContent = "保存修改";
+  $("user-cancel").classList.remove("hidden");
+}
+
+async function handleUserSubmit(event) {
+  event.preventDefault();
+  const editing = state.editingUserId != null;
+  const editingUserId = state.editingUserId;
+  const username = $("user-username").value.trim();
+  const displayName = $("user-display-name").value.trim();
+  const password = $("user-password").value;
+  if (!displayName) throw new Error("请填写显示名称");
+  if (!editing && !username) throw new Error("请填写用户名");
+  if (!editing && password.length < 6) throw new Error("新账号密码至少需要 6 位");
+  if (editing && password && password.length < 6) throw new Error("新密码至少需要 6 位");
+
+  if (editing) {
+    const isSelf = state.user && editingUserId === state.user.id;
+    const payload = { display_name: displayName, phone: $("user-phone").value.trim() || null };
+    if (!isSelf) {
+      payload.role = $("user-role").value;
+      payload.is_active = Number($("user-active").value);
+    }
+    if (password) payload.password = password;
+    const updated = await apiJson(`/api/v1/users/${editingUserId}`, { method: "PATCH", body: payload });
+    if (isSelf) {
+      state.user = updated;
+      $("user-label").textContent = `${state.user.display_name} · ${ROLE_TEXT[state.user.role] || state.user.role}`;
+    }
+    showToast("账号已更新", "success");
+  } else {
+    await apiJson("/api/v1/users", {
+      method: "POST",
+      body: {
+        username,
+        display_name: displayName,
+        role: $("user-role").value,
+        password,
+        phone: $("user-phone").value.trim() || null,
+      },
+    });
+    showToast("账号已创建", "success");
+  }
+  resetUserForm();
+  await loadManageData();
+}
+
+function resetElderForm() {
+  $("elder-form").reset();
+  $("elder-gender").value = "";
+  $("elder-living").value = "";
+  $("elder-active").value = "1";
+  $("elder-active").disabled = true;
+  $("elder-submit").textContent = "新增老人";
+  $("elder-cancel").classList.add("hidden");
+  state.editingElderId = null;
+}
+
+function startEditElder(elderId) {
+  const elder = state.elders.find((item) => item.id === elderId);
+  if (!elder) return;
+  state.editingElderId = elder.id;
+  $("elder-name").value = elder.name;
+  $("elder-gender").value = elder.gender || "";
+  $("elder-address").value = elder.address || "";
+  $("elder-living").value = elder.living_type || "";
+  $("elder-active").value = String(elder.is_active);
+  $("elder-active").disabled = false;
+  $("elder-submit").textContent = "保存修改";
+  $("elder-cancel").classList.remove("hidden");
+}
+
+async function handleElderSubmit(event) {
+  event.preventDefault();
+  const name = $("elder-name").value.trim();
+  if (!name) throw new Error("请填写老人姓名");
+  const payload = {
+    name,
+    gender: $("elder-gender").value || null,
+    address: $("elder-address").value.trim() || null,
+    living_type: $("elder-living").value || null,
+  };
+  if (state.editingElderId != null) {
+    payload.is_active = Number($("elder-active").value);
+    await apiJson(`/api/v1/elders/${state.editingElderId}`, { method: "PATCH", body: payload });
+    showToast("老人档案已更新", "success");
+  } else {
+    await apiJson("/api/v1/elders", { method: "POST", body: payload });
+    showToast("老人档案已创建", "success");
+  }
+  resetElderForm();
+  await loadManageData();
+}
+
+function resetContactForm() {
+  $("contact-form").reset();
+  $("contact-priority").value = "1";
+  $("contact-channel").value = "IN_APP";
+  $("contact-active").value = "1";
+  $("contact-submit").textContent = "新增联系人";
+  $("contact-cancel").classList.add("hidden");
+  state.editingContactId = null;
+}
+
+function startEditContact(contactId) {
+  const contact = state.contacts.find((item) => item.id === contactId);
+  if (!contact) return;
+  state.editingContactId = contact.id;
+  $("contact-name").value = contact.name;
+  $("contact-phone").value = contact.phone;
+  $("contact-relation").value = contact.relation || "";
+  $("contact-priority").value = String(contact.priority);
+  $("contact-channel").value = contact.notify_channel;
+  $("contact-active").value = String(contact.is_active);
+  $("contact-submit").textContent = "保存修改";
+  $("contact-cancel").classList.remove("hidden");
+}
+
+async function handleContactSubmit(event) {
+  event.preventDefault();
+  const elderId = Number($("contact-elder").value);
+  if (!elderId) throw new Error("请选择所属老人");
+  const name = $("contact-name").value.trim();
+  const phone = $("contact-phone").value.trim();
+  if (!name) throw new Error("请填写联系人姓名");
+  if (phone.length < 5) throw new Error("联系人电话至少需要 5 个字符");
+  const priority = Number($("contact-priority").value);
+  if (!Number.isInteger(priority) || priority < 1 || priority > 99) {
+    throw new Error("优先级必须是 1～99 的整数");
+  }
+  const payload = {
+    name,
+    phone,
+    relation: $("contact-relation").value.trim() || null,
+    priority,
+    notify_channel: $("contact-channel").value,
+    is_active: Number($("contact-active").value),
+  };
+  if (state.editingContactId != null) {
+    await apiJson(`/api/v1/contacts/${state.editingContactId}`, { method: "PATCH", body: payload });
+    showToast("联系人已更新", "success");
+  } else {
+    await apiJson(`/api/v1/elders/${elderId}/contacts`, { method: "POST", body: payload });
+    showToast("联系人已新增", "success");
+  }
+  resetContactForm();
+  await loadContacts();
 }
 
 async function refreshAll() {
@@ -684,6 +971,8 @@ async function boot() {
   $("manage-refresh-btn").addEventListener("click", () => {
     loadManageData().catch((error) => showToast(error.message, "error"));
   });
+  $("manage-tab-devices").addEventListener("click", () => showManageSection("devices"));
+  $("manage-tab-people").addEventListener("click", () => showManageSection("people"));
   $("camera-form").addEventListener("submit", (event) => {
     handleCameraSubmit(event).catch((error) => showToast(error.message || "摄像头保存失败", "error"));
   });
@@ -712,6 +1001,34 @@ async function boot() {
     } catch (error) {
       showToast(error.message || "移除失败", "error");
     }
+  });
+  $("user-form").addEventListener("submit", (event) => {
+    handleUserSubmit(event).catch((error) => showToast(error.message || "账号保存失败", "error"));
+  });
+  $("user-cancel").addEventListener("click", resetUserForm);
+  $("user-list").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-action='edit-user']");
+    if (button) startEditUser(Number(button.dataset.userId));
+  });
+  $("elder-form").addEventListener("submit", (event) => {
+    handleElderSubmit(event).catch((error) => showToast(error.message || "老人档案保存失败", "error"));
+  });
+  $("elder-cancel").addEventListener("click", resetElderForm);
+  $("elder-list").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-action='edit-elder']");
+    if (button) startEditElder(Number(button.dataset.elderId));
+  });
+  $("contact-elder").addEventListener("change", () => {
+    resetContactForm();
+    loadContacts().catch((error) => showToast(error.message, "error"));
+  });
+  $("contact-form").addEventListener("submit", (event) => {
+    handleContactSubmit(event).catch((error) => showToast(error.message || "联系人保存失败", "error"));
+  });
+  $("contact-cancel").addEventListener("click", resetContactForm);
+  $("contact-list").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-action='edit-contact']");
+    if (button) startEditContact(Number(button.dataset.contactId));
   });
   $("event-list").addEventListener("click", (event) => {
     const button = event.target.closest("[data-event-id]");

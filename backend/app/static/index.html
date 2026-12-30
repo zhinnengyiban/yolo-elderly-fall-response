@@ -95,14 +95,20 @@
     </main>
 
     <main id="manage-view" class="layout hidden">
-      <div class="manage-grid">
+      <div class="manage-toolbar">
+        <div class="manage-tabs" role="tablist">
+          <button type="button" id="manage-tab-devices" class="subtab-btn active">摄像头与监护</button>
+          <button type="button" id="manage-tab-people" class="subtab-btn">账号与老人</button>
+        </div>
+        <button id="manage-refresh-btn" class="ghost-btn" type="button">刷新</button>
+      </div>
+      <div id="manage-devices" class="manage-grid">
         <section class="panel">
           <div class="panel-header">
             <div>
               <h2>摄像头点位</h2>
               <p class="panel-subtitle">按所属老人维护点位；视频源地址仅管理员接口返回。</p>
             </div>
-            <button id="manage-refresh-btn" class="ghost-btn" type="button">刷新</button>
           </div>
           <form id="camera-form" class="form-grid">
             <label>所属老人
@@ -165,6 +171,138 @@
             </label>
             <div class="form-actions span-2">
               <button type="submit" class="primary-btn small">添加/更新监护关系</button>
+            </div>
+          </form>
+        </section>
+      </div>
+      <div id="manage-people" class="manage-grid hidden">
+        <section class="panel">
+          <div class="panel-header">
+            <div>
+              <h2>账号管理</h2>
+              <p class="panel-subtitle">创建、修改和停用账号；不能删除账号，也不能停用当前管理员自己。</p>
+            </div>
+          </div>
+          <form id="user-form" class="form-grid">
+            <label>用户名
+              <input id="user-username" type="text" maxlength="32" pattern="[A-Za-z0-9_.-]+" placeholder="3～32 位字母数字_.-" required>
+            </label>
+            <label>显示名称
+              <input id="user-display-name" type="text" maxlength="64" required>
+            </label>
+            <label>角色
+              <select id="user-role">
+                <option value="FAMILY">家属</option>
+                <option value="COMMUNITY">社区人员</option>
+                <option value="ADMIN">管理员</option>
+              </select>
+            </label>
+            <label>状态
+              <select id="user-active" disabled>
+                <option value="1">启用</option>
+                <option value="0">停用</option>
+              </select>
+            </label>
+            <label class="span-2">密码
+              <input id="user-password" type="password" minlength="6" maxlength="128" autocomplete="new-password" placeholder="新建必填，至少 6 位；编辑时留空表示不修改" required>
+            </label>
+            <label class="span-2">联系电话
+              <input id="user-phone" type="text" maxlength="32" placeholder="可选">
+            </label>
+            <div class="form-actions span-2">
+              <button id="user-submit" type="submit" class="primary-btn small">新增账号</button>
+              <button id="user-cancel" type="button" class="ghost-btn hidden">取消编辑</button>
+            </div>
+          </form>
+          <div id="user-list" class="manage-list"></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-header">
+            <div>
+              <h2>老人档案</h2>
+              <p class="panel-subtitle">维护老人核心档案；监护关系、摄像头和联系人分别绑定。</p>
+            </div>
+          </div>
+          <form id="elder-form" class="form-grid">
+            <label>姓名
+              <input id="elder-name" type="text" maxlength="64" required>
+            </label>
+            <label>性别
+              <select id="elder-gender">
+                <option value="">未填写</option>
+                <option value="MALE">男</option>
+                <option value="FEMALE">女</option>
+                <option value="UNKNOWN">未知</option>
+              </select>
+            </label>
+            <label class="span-2">居住地址
+              <input id="elder-address" type="text" maxlength="255" placeholder="可选">
+            </label>
+            <label>居住方式
+              <select id="elder-living">
+                <option value="">未填写</option>
+                <option value="ALONE">独居</option>
+                <option value="FAMILY">与家人同住</option>
+                <option value="COMMUNITY">社区照护</option>
+              </select>
+            </label>
+            <label>状态
+              <select id="elder-active" disabled>
+                <option value="1">在管</option>
+                <option value="0">停用</option>
+              </select>
+            </label>
+            <div class="form-actions span-2">
+              <button id="elder-submit" type="submit" class="primary-btn small">新增老人</button>
+              <button id="elder-cancel" type="button" class="ghost-btn hidden">取消编辑</button>
+            </div>
+          </form>
+          <div id="elder-list" class="manage-list"></div>
+        </section>
+
+        <section class="panel span-2">
+          <div class="panel-header">
+            <div>
+              <h2>紧急联系人</h2>
+              <p class="panel-subtitle">仅管理员可见；当前只保存配置，尚未接入真实短信或电话通知。</p>
+            </div>
+          </div>
+          <div class="form-grid single">
+            <label>所属老人
+              <select id="contact-elder"></select>
+            </label>
+          </div>
+          <div id="contact-list" class="manage-list"></div>
+          <form id="contact-form" class="form-grid">
+            <label>姓名
+              <input id="contact-name" type="text" maxlength="64" required>
+            </label>
+            <label>电话
+              <input id="contact-phone" type="text" maxlength="32" required>
+            </label>
+            <label>关系
+              <input id="contact-relation" type="text" maxlength="32" placeholder="例如子女、邻居">
+            </label>
+            <label>优先级
+              <input id="contact-priority" type="number" min="1" max="99" value="1" required>
+            </label>
+            <label>通知渠道
+              <select id="contact-channel">
+                <option value="IN_APP">站内</option>
+                <option value="SMS">短信（仅配置）</option>
+                <option value="PHONE">电话（仅配置）</option>
+              </select>
+            </label>
+            <label>状态
+              <select id="contact-active">
+                <option value="1">启用</option>
+                <option value="0">停用</option>
+              </select>
+            </label>
+            <div class="form-actions span-2">
+              <button id="contact-submit" type="submit" class="primary-btn small">新增联系人</button>
+              <button id="contact-cancel" type="button" class="ghost-btn hidden">取消编辑</button>
             </div>
           </form>
         </section>
