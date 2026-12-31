@@ -58,6 +58,7 @@ def isolated_runtime(monkeypatch, tmp_path):
     monkeypatch.setattr(detection_control, "CONTROL_DIR", tmp_path / "control")
     detection_control._managed.clear()
     detection_control._last_errors.clear()
+    detection_control._preview_frames.clear()
     try:
         yield
     finally:
@@ -65,6 +66,7 @@ def isolated_runtime(monkeypatch, tmp_path):
             managed.process.terminate()
         detection_control._managed.clear()
         detection_control._last_errors.clear()
+        detection_control._preview_frames.clear()
 
 
 def _login(client, username: str, password: str) -> dict[str, str]:
@@ -139,6 +141,18 @@ def test_start_and_stop_managed_detection_process(client, seeded, monkeypatch):
     assert running["status"] == "ONLINE"
     assert running["detection_state"] == "RUNNING"
     assert running["detection_session_id"] == session_id
+    preview_bytes = b"\xff\xd8\xff\xe0fake-jpeg"
+    uploaded = client.post(
+        f"/api/v1/cameras/{camera_id}/preview-frame",
+        headers={**admin_headers, "Content-Type": "image/jpeg"},
+        content=preview_bytes,
+    )
+    assert uploaded.status_code == 204
+    preview = client.get(f"/api/v1/cameras/{camera_id}/preview-frame", headers=admin_headers)
+    assert preview.status_code == 200
+    assert preview.content == preview_bytes
+    assert preview.headers["content-type"].startswith("image/jpeg")
+    assert preview.headers["cache-control"] == "no-store"
 
     stopped = client.post(f"/api/v1/cameras/{camera_id}/detection/stop", headers=admin_headers)
     assert stopped.status_code == 200, stopped.text
@@ -147,6 +161,11 @@ def test_start_and_stop_managed_detection_process(client, seeded, monkeypatch):
     assert stopped_camera["status"] == "OFFLINE"
     assert created[0].stop_observed is True
     assert not Path(env["FALL_DETECTION_STOP_FILE"]).exists()
+    unavailable = client.get(
+        f"/api/v1/cameras/{camera_id}/preview-frame", headers=admin_headers
+    )
+    assert unavailable.status_code == 404
+    assert unavailable.json()["code"] == "PREVIEW_NOT_AVAILABLE"
 
     sessions = client.get(
         "/api/v1/detection-sessions",
@@ -274,3 +293,48 @@ def test_stop_force_terminates_unresponsive_worker(client, seeded, monkeypatch):
     assert sessions[0]["id"] == session["id"]
     assert sessions[0]["status"] == "STOPPED"
     assert "强制结束" in (sessions[0]["error_message"] or "")
+
+
+def test_preview_upload_validation_and_permissions(client, seeded):
+    admin_headers = _login(client, "admin1", "admin123")
+    family_headers = _login(client, "family1", "family123")
+    camera = _create_camera(client, admin_headers, seeded["elder"].id)
+    camera_id = camera["id"]
+
+    missing = client.get(f"/api/v1/cameras/{camera_id}/preview-frame", headers=admin_headers)
+    assert missing.status_code == 404
+    assert missing.json()["code"] == "PREVIEW_NOT_AVAILABLE"
+
+    wrong_type = client.post(
+        f"/api/v1/cameras/{camera_id}/preview-frame",
+        headers={**admin_headers, "Content-Type": "text/plain"},
+        content=b"not-an-image",
+    )
+    assert wrong_type.status_code == 415
+    assert wrong_type.json()["code"] == "INVALID_PREVIEW_FORMAT"
+
+    invalid_jpeg = client.post(
+        f"/api/v1/cameras/{camera_id}/preview-frame",
+        headers={**admin_headers, "Content-Type": "image/jpeg"},
+        content=b"not-a-jpeg",
+    )
+    assert invalid_jpeg.status_code == 400
+    assert invalid_jpeg.json()["code"] == "INVALID_PREVIEW_FRAME"
+
+    frame = b"\xff\xd8\xff\xe0preview-ok"
+    assert client.post(
+        f"/api/v1/cameras/{camera_id}/preview-frame",
+        headers={**admin_headers, "Content-Type": "image/jpeg"},
+        content=frame,
+    ).status_code == 204
+    assert client.get(
+        f"/api/v1/cameras/{camera_id}/preview-frame", headers=family_headers
+    ).status_code == 403
+    assert client.post(
+        f"/api/v1/cameras/{camera_id}/preview-frame",
+        headers={**family_headers, "Content-Type": "image/jpeg"},
+        content=frame,
+    ).status_code == 403
+    assert client.get(
+        "/api/v1/cameras/99999/preview-frame", headers=admin_headers
+    ).status_code == 404

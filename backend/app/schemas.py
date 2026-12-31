@@ -336,6 +336,16 @@ class VoiceResponseResult(BaseModel):
     alert: AlertOut | None = None
 
 
+class VoiceConfirmResult(BaseModel):
+    understood: bool
+    message: str
+    response_type: Literal["SAFE", "HELP"] | None = None
+    transcript: str | None = None
+    confidence: float | None = None
+    event: EventOut | None = None
+    alert: AlertOut | None = None
+
+
 class AcknowledgeResult(BaseModel):
     alert: AlertOut
     work_order: WorkOrderOut

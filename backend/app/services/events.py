@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.config import VOICE_RESPONSE_TIMEOUT_SECONDS
+from app.config import VOICE_CONFIRMATION_DEADLINE_SECONDS, VOICE_RESPONSE_TIMEOUT_SECONDS
 from app.models import (
     Alert,
     Elder,
@@ -129,6 +129,38 @@ def submit_voice_response(
     db.refresh(event)
     db.refresh(alert)
     return event, alert
+
+
+def extend_voice_confirmation(
+    db: Session,
+    event_id: int,
+    now: datetime | None = None,
+    deadline_seconds: int | None = None,
+) -> FallEvent:
+    """用户主动开始语音对话时，给正在等待确认的事件延长一次应答窗口。"""
+    timestamp = resolve_now(now)
+    event = require_event(db, event_id)
+    if event.status != "AWAITING_RESPONSE":
+        raise ServiceError(
+            f"事件当前状态 {event.status} 不能进行语音确认", 409, "INVALID_EVENT_STATUS"
+        )
+    confirmation = db.scalars(
+        select(VoiceConfirmation).where(VoiceConfirmation.event_id == event.id)
+    ).first()
+    if confirmation is None:
+        raise ServiceError("事件缺少语音确认记录", 409, "VOICE_CONFIRMATION_MISSING")
+    if confirmation.response_type is not None:
+        raise ServiceError("该事件已经提交过语音确认", 409, "VOICE_ALREADY_ANSWERED")
+    seconds = (
+        VOICE_CONFIRMATION_DEADLINE_SECONDS if deadline_seconds is None else deadline_seconds
+    )
+    new_deadline = timestamp + timedelta(seconds=seconds)
+    if confirmation.deadline_at is None or new_deadline > confirmation.deadline_at:
+        confirmation.deadline_at = new_deadline
+    event.updated_at = timestamp
+    db.commit()
+    db.refresh(event)
+    return event
 
 
 def check_voice_timeouts(db: Session, now: datetime | None = None) -> list[tuple[FallEvent, Alert]]:

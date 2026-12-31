@@ -103,6 +103,23 @@
         <button id="manage-refresh-btn" class="ghost-btn" type="button">刷新</button>
       </div>
       <div id="manage-devices" class="manage-grid">
+        <section class="panel span-2 preview-panel">
+          <div class="panel-header preview-header">
+            <div>
+              <h2>实时摄像头画面</h2>
+              <p id="camera-preview-status" class="panel-subtitle">等待检测画面</p>
+            </div>
+            <label class="preview-picker">查看点位
+              <select id="camera-preview-select" aria-label="选择实时画面点位"></select>
+            </label>
+          </div>
+          <div class="preview-stage">
+            <canvas id="camera-preview-canvas" class="hidden"></canvas>
+            <div id="camera-preview-placeholder" class="preview-placeholder">请先启动摄像头检测，再查看实时画面</div>
+            <span id="camera-preview-live" class="preview-live-badge hidden">实时</span>
+          </div>
+          <p class="panel-subtitle">画面由当前检测工作进程上传，约 5 帧/秒；只对管理员显示，不会保存为录像。</p>
+        </section>
         <section class="panel">
           <div class="panel-header">
             <div>

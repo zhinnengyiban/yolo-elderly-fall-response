@@ -23,6 +23,9 @@ from app.config import (
     DETECTION_API_URL,
     DETECTION_CONTROL_ENABLED,
     DETECTION_NO_SNAPSHOT,
+    DETECTION_PREVIEW_ENABLED,
+    DETECTION_PREVIEW_INTERVAL_SECONDS,
+    DETECTION_PREVIEW_TTL_SECONDS,
     DETECTION_STOP_TIMEOUT_SECONDS,
     DETECTION_WORKER_CROP,
     DETECTION_WORKER_HEARTBEAT_SECONDS,
@@ -57,7 +60,9 @@ class _ManagedProcess:
 
 _managed: dict[int, _ManagedProcess] = {}
 _last_errors: dict[int, str] = {}
+_preview_frames: dict[int, tuple[bytes, float]] = {}
 _lock = threading.RLock()
+PREVIEW_MAX_FRAME_BYTES = 2_000_000
 
 
 def _read_log_tail(path: Path, max_chars: int = 3000) -> str:
@@ -134,6 +139,7 @@ def _refresh_process_locked(camera_id: int) -> _ManagedProcess | None:
     if returncode is None:
         return managed
     _managed.pop(camera_id, None)
+    clear_preview_frame(camera_id)
     if not managed.stopping and returncode != 0:
         _last_errors[camera_id] = _error_summary(managed.log_path, returncode)
     try:
@@ -141,6 +147,36 @@ def _refresh_process_locked(camera_id: int) -> _ManagedProcess | None:
     except OSError:
         pass
     return None
+
+
+def store_preview_frame(camera_id: int, data: bytes) -> None:
+    """保存检测工作进程上传的最新 JPEG 帧（每个摄像头仅保留一帧）。"""
+    if not DETECTION_PREVIEW_ENABLED:
+        raise ServiceError("实时摄像头画面未启用", 409, "PREVIEW_DISABLED")
+    if not data or len(data) > PREVIEW_MAX_FRAME_BYTES or not data.startswith(b"\xff\xd8"):
+        raise ServiceError("无效的 JPEG 预览帧", 400, "INVALID_PREVIEW_FRAME")
+    with _lock:
+        _preview_frames[camera_id] = (data, time.monotonic())
+
+
+def get_preview_frame(camera_id: int) -> bytes | None:
+    """返回未过期的最近一帧；工作进程停止或超时后不再返回旧画面。"""
+    if not DETECTION_PREVIEW_ENABLED:
+        return None
+    with _lock:
+        item = _preview_frames.get(camera_id)
+        if item is None:
+            return None
+        data, captured_at = item
+        if time.monotonic() - captured_at > DETECTION_PREVIEW_TTL_SECONDS:
+            _preview_frames.pop(camera_id, None)
+            return None
+        return data
+
+
+def clear_preview_frame(camera_id: int) -> None:
+    with _lock:
+        _preview_frames.pop(camera_id, None)
 
 
 def detection_runtime(db: Session, camera: Camera) -> dict[str, object]:
@@ -234,6 +270,10 @@ def start_detection(db: Session, camera_id: int, actor: User) -> Camera:
         env = os.environ.copy()
         env["FALL_DETECTION_API_TOKEN"] = token
         env["FALL_DETECTION_STOP_FILE"] = str(stop_file)
+        env["FALL_DETECTION_PREVIEW_ENABLED"] = "1" if DETECTION_PREVIEW_ENABLED else "0"
+        env["FALL_DETECTION_PREVIEW_INTERVAL_SECONDS"] = str(
+            DETECTION_PREVIEW_INTERVAL_SECONDS
+        )
         env["PYTHONUNBUFFERED"] = "1"
         env["PYTHONIOENCODING"] = "utf-8"
         creation_kwargs: dict[str, object] = {}
@@ -262,6 +302,7 @@ def start_detection(db: Session, camera_id: int, actor: User) -> Camera:
             _last_errors[camera_id] = message
             raise ServiceError(message, 500, "DETECTION_START_FAILED") from exc
 
+        clear_preview_frame(camera_id)
         _managed[camera_id] = _ManagedProcess(
             camera_id=camera_id,
             process=process,
@@ -322,6 +363,7 @@ def stop_detection(db: Session, camera_id: int, actor: User) -> bool:
                 except subprocess.TimeoutExpired:
                     pass
         _managed.pop(camera_id, None)
+        clear_preview_frame(camera_id)
         try:
             stop_file.unlink(missing_ok=True)
         except OSError:
@@ -376,3 +418,4 @@ def shutdown_detection_processes(timeout_seconds: float = 5.0) -> None:
     with _lock:
         for camera_id, _ in items:
             _managed.pop(camera_id, None)
+            clear_preview_frame(camera_id)

@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Any
 
-from fastapi import Depends, FastAPI, Query, Response
+from fastapi import Depends, FastAPI, Query, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
@@ -48,6 +48,7 @@ from app.schemas import (
     UserOut,
     UserUpdate,
     VoiceConfirmationOut,
+    VoiceConfirmResult,
     VoiceResponseIn,
     VoiceResponseResult,
     WorkOrderActionIn,
@@ -65,10 +66,13 @@ from app.services.common import (
 from app.services.contacts import create_contact, list_contacts, update_contact
 from app.services.dashboard import dashboard_summary
 from app.services.detection_control import (
+    PREVIEW_MAX_FRAME_BYTES,
     detection_runtime,
+    get_preview_frame,
     shutdown_detection_processes,
     start_detection,
     stop_detection,
+    store_preview_frame,
 )
 from app.services.detection_sessions import (
     create_session,
@@ -83,6 +87,7 @@ from app.services.notifications import list_notifications
 from app.services.reviews import review_event
 from app.services.scheduler import scheduler_loop
 from app.services.users import create_user, list_users, update_user
+from app.services.voice_confirmation import confirm_event_by_voice
 from app.services.work_orders import (
     accept_order,
     arrive_order,
@@ -314,6 +319,45 @@ def stop_camera_detection_api(
     if camera is None or actor is None:
         raise ServiceError("摄像头或当前账号不存在", 404, "CAMERA_NOT_FOUND")
     return camera_out(camera, actor, db)
+
+
+@app.post("/api/v1/cameras/{camera_id}/preview-frame", status_code=204)
+async def upload_camera_preview_frame_api(
+    camera_id: int,
+    request: Request,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db),
+) -> Response:
+    if db.get(Camera, camera_id) is None:
+        raise ServiceError(f"摄像头 {camera_id} 不存在", 404, "CAMERA_NOT_FOUND")
+    content_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
+    if content_type != "image/jpeg":
+        raise ServiceError("实时画面只接受 JPEG 帧", 415, "INVALID_PREVIEW_FORMAT")
+    data = await request.body()
+    if len(data) > PREVIEW_MAX_FRAME_BYTES:
+        raise ServiceError("实时画面帧过大", 413, "PREVIEW_FRAME_TOO_LARGE")
+    store_preview_frame(camera_id, data)
+    return Response(status_code=204)
+
+
+@app.get("/api/v1/cameras/{camera_id}/preview-frame")
+def get_camera_preview_frame_api(
+    camera_id: int,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db),
+) -> Response:
+    if db.get(Camera, camera_id) is None:
+        raise ServiceError(f"摄像头 {camera_id} 不存在", 404, "CAMERA_NOT_FOUND")
+    frame = get_preview_frame(camera_id)
+    if frame is None:
+        raise ServiceError(
+            "当前没有可用的实时画面，请先启动检测", 404, "PREVIEW_NOT_AVAILABLE"
+        )
+    return Response(
+        content=frame,
+        media_type="image/jpeg",
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @app.get("/api/v1/detection-sessions", response_model=list[DetectionSessionOut])
@@ -554,6 +598,24 @@ def voice_response_api(
     return VoiceResponseResult(
         event=EventOut.model_validate(event),
         alert=AlertOut.model_validate(alert) if alert is not None else None,
+    )
+
+
+@app.post("/api/v1/events/{event_id}/voice-confirm", response_model=VoiceConfirmResult)
+def voice_confirm_api(
+    event_id: int,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db),
+) -> VoiceConfirmResult:
+    outcome = confirm_event_by_voice(db, event_id, current_user.id)
+    return VoiceConfirmResult(
+        understood=outcome.understood,
+        message=outcome.message,
+        response_type=outcome.response_type,
+        transcript=outcome.transcript,
+        confidence=outcome.confidence,
+        event=EventOut.model_validate(outcome.event) if outcome.event is not None else None,
+        alert=AlertOut.model_validate(outcome.alert) if outcome.alert is not None else None,
     )
 
 

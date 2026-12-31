@@ -1,0 +1,30 @@
+{
+  "culture": "zh-CN",
+  "voice": "Microsoft Huihui Desktop",
+  "rate": 0,
+  "volume": 100,
+  "prompt": "您还好吗？需要帮助请说“救命”，没事请说“我没事”。",
+  "min_confidence": 0.35,
+  "initial_silence_seconds": 5.0,
+  "babble_timeout_seconds": 8.0,
+  "end_silence_seconds": 0.8,
+  "listen_seconds": 8.0,
+  "pause_milliseconds": 500,
+  "phrases": [
+    {"text": "救命", "response_type": "HELP"},
+    {"text": "帮帮我", "response_type": "HELP"},
+    {"text": "我不舒服", "response_type": "HELP"},
+    {"text": "我摔倒了", "response_type": "HELP"},
+    {"text": "需要帮助", "response_type": "HELP"},
+    {"text": "救我", "response_type": "HELP"},
+    {"text": "快来", "response_type": "HELP"},
+    {"text": "我没事", "response_type": "SAFE"},
+    {"text": "没事", "response_type": "SAFE"},
+    {"text": "我没事了", "response_type": "SAFE"},
+    {"text": "我很好", "response_type": "SAFE"},
+    {"text": "不用帮忙", "response_type": "SAFE"},
+    {"text": "不需要帮助", "response_type": "SAFE"},
+    {"text": "不用了", "response_type": "SAFE"},
+    {"text": "还好", "response_type": "SAFE"}
+  ]
+}

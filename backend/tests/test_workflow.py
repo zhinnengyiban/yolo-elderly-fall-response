@@ -560,6 +560,8 @@ def test_local_ui_assets_served(client):
     assert 'id="manage-view"' in page.text
     assert 'id="manage-tab-people"' in page.text
     assert 'id="camera-form"' in page.text
+    assert 'id="camera-preview-canvas"' in page.text
+    assert 'id="camera-preview-select"' in page.text
     assert 'id="guardian-form"' in page.text
     assert 'id="user-form"' in page.text
     assert 'id="elder-form"' in page.text
@@ -569,9 +571,11 @@ def test_local_ui_assets_served(client):
     assert "async function refreshAll" in script.text
     assert "async function loadManageData" in script.text
     assert "async function refreshCameraList" in script.text
+    assert "async function refreshLivePreview" in script.text
     assert "async function handleCameraSubmit" in script.text
     assert "start-camera-detection" in script.text
     assert "stop-camera-detection" in script.text
+    assert "voice-confirm" in script.text
     assert "async function handleGuardianSubmit" in script.text
     assert "async function handleUserSubmit" in script.text
     assert "async function handleElderSubmit" in script.text

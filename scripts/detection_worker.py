@@ -468,6 +468,73 @@ def safe_source_label(source: int | str) -> str:
     return safe.strip("-.") or "stream"
 
 
+class LivePreviewUploader:
+    """把摄像头的最新画面压缩成 JPEG 上传给后端，供管理员页面查看。"""
+
+    def __init__(self, args: argparse.Namespace) -> None:
+        self.args = args
+        self.enabled = bool(
+            getattr(args, "preview_enabled", False)
+            and getattr(args, "api_url", None)
+            and getattr(args, "camera_id", None)
+            and getattr(args, "api_token", None)
+        )
+        self.interval = float(
+            os.getenv("FALL_DETECTION_PREVIEW_INTERVAL_SECONDS", "0.2") or "0.2"
+        )
+        self.interval = max(self.interval, 0.05)
+        self.last_sent = 0.0
+        self.last_warning = 0.0
+        self.client: httpx.Client | None = None
+        if self.enabled:
+            self.client = httpx.Client(
+                base_url=str(args.api_url).rstrip("/"),
+                timeout=1.5,
+                headers={"Authorization": f"Bearer {args.api_token}"},
+            )
+            print(f"实时画面：每 {self.interval:g} 秒上传一帧到后端")
+
+    def maybe_send(self, frame: Any) -> None:
+        if not self.enabled or self.client is None:
+            return
+        now = time.monotonic()
+        if now - self.last_sent < self.interval:
+            return
+        self.last_sent = now
+        try:
+            preview_frame = frame
+            height, width = frame.shape[:2]
+            if width > 640:
+                resized_height = max(1, int(height * 640 / width))
+                preview_frame = cv2.resize(
+                    frame, (640, resized_height), interpolation=cv2.INTER_AREA
+                )
+            ok, encoded = cv2.imencode(
+                ".jpg", preview_frame, [int(cv2.IMWRITE_JPEG_QUALITY), 70]
+            )
+            if not ok:
+                return
+            response = self.client.post(
+                f"/api/v1/cameras/{self.args.camera_id}/preview-frame",
+                content=encoded.tobytes(),
+                headers={"Content-Type": "image/jpeg"},
+            )
+            if response.status_code == 401:
+                print("警告：实时画面令牌无效，已停止上传", file=sys.stderr)
+                self.enabled = False
+                return
+            response.raise_for_status()
+        except Exception as exc:  # 预览失败不应中断检测
+            if time.monotonic() - self.last_warning > 10:
+                print(f"警告：实时画面上传失败：{exc}", file=sys.stderr)
+                self.last_warning = time.monotonic()
+
+    def close(self) -> None:
+        if self.client is not None:
+            self.client.close()
+            self.client = None
+
+
 def open_capture(source: int | str) -> cv2.VideoCapture:
     """打开视频源并尽量减小缓冲。"""
     if isinstance(source, int) and sys.platform.startswith("win"):
@@ -624,6 +691,7 @@ def run_stream(args: argparse.Namespace, model: Any, device: str) -> int:
     exit_status = "STOPPED"
     exit_error: str | None = None
     args.session_id = None
+    preview = LivePreviewUploader(args)
 
     def progress_metrics() -> tuple[float, float | None]:
         elapsed = max(time.monotonic() - started, 1e-6)
@@ -679,6 +747,7 @@ def run_stream(args: argparse.Namespace, model: Any, device: str) -> int:
                     print("警告：重连后视频源仍不可用", file=sys.stderr)
                 continue
 
+            preview.maybe_send(frame)
             if frame_index % args.stride == 0:
                 if tracker is None:
                     tracker = StreamAlarmTracker(
@@ -721,6 +790,7 @@ def run_stream(args: argparse.Namespace, model: Any, device: str) -> int:
         raise
     finally:
         capture.release()
+        preview.close()
         final_fps, final_avg = progress_metrics()
         if session_id is not None:
             finish_detection_session(
@@ -749,6 +819,11 @@ def run_stream(args: argparse.Namespace, model: Any, device: str) -> int:
 def main() -> int:
     args = parse_args()
     args.api_token = os.getenv("FALL_DETECTION_API_TOKEN") or None
+    args.preview_enabled = os.getenv("FALL_DETECTION_PREVIEW_ENABLED", "0").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+    }
     args.evidence_dir = args.evidence_dir.resolve()
     args.camera_profile = None
     problem = validate_args(args)

@@ -139,7 +139,7 @@ GET /api/v1/notifications?status=SENT
 
 ## 6. 验证结果
 
-- 后端接口测试：**20 项通过**，其中通知相关：
+- 后端接口测试：**24 项通过**，其中通知相关：
   - 配置 Webhook 后，主动呼救生成一条 `PENDING` 通知；
   - 处理发件箱后，本地 HTTP 接收器收到 `ALERT_CREATED` JSON，状态变为 `SENT`；
   - 告警升级后生成第二条 `ALERT_ESCALATED` 通知，载荷等级变为 `COMMUNITY`；
