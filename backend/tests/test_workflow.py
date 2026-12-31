@@ -568,7 +568,10 @@ def test_local_ui_assets_served(client):
     assert script.status_code == 200
     assert "async function refreshAll" in script.text
     assert "async function loadManageData" in script.text
+    assert "async function refreshCameraList" in script.text
     assert "async function handleCameraSubmit" in script.text
+    assert "start-camera-detection" in script.text
+    assert "stop-camera-detection" in script.text
     assert "async function handleGuardianSubmit" in script.text
     assert "async function handleUserSubmit" in script.text
     assert "async function handleElderSubmit" in script.text

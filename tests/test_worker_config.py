@@ -35,6 +35,7 @@ def _args(**overrides: object) -> argparse.Namespace:
         "api_url": "http://127.0.0.1:8010",
         "api_username": "admin1",
         "api_password": "admin123",
+        "api_token": None,
         "save_jsonl": None,
         "evidence_dir": Path("."),
         "no_snapshot": True,
@@ -110,6 +111,12 @@ class ValidateArgsTests(unittest.TestCase):
             heartbeat_interval_seconds=0,
         )
         self.assertEqual(_validate(args), 2)
+
+    def test_worker_token_can_replace_login_credentials(self) -> None:
+        args = _args(api_username=None, api_password=None, api_token=None)
+        self.assertEqual(_validate(args), 2)
+        args = _args(api_username=None, api_password=None, api_token="signed-token")
+        self.assertIsNone(_validate(args))
 
     def test_duration_seconds_must_be_positive_and_stream_only(self) -> None:
         args = _args(

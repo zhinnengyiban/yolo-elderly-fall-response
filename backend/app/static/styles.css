@@ -338,6 +338,8 @@ input:focus, select:focus { border-color: var(--primary); box-shadow: 0 0 0 3px 
 }
 .manage-item strong { font-size: 14px; }
 .manage-meta { color: var(--muted); font-size: 12px; margin-top: 4px; line-height: 1.6; word-break: break-all; }
+.manage-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap; }
+.manage-error { color: var(--danger); font-size: 12px; margin-top: 5px; line-height: 1.55; word-break: break-word; }
 
 .toast {
   position: fixed;
@@ -374,5 +376,7 @@ input:focus, select:focus { border-color: var(--primary); box-shadow: 0 0 0 3px 
   .dashboard-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .kv-grid { grid-template-columns: 1fr; }
   .login-card { padding: 26px; }
+  .manage-item { flex-wrap: wrap; }
+  .manage-actions { width: 100%; justify-content: flex-start; }
   .user-chip { display: none; }
 }

@@ -15,3 +15,21 @@ NOTIFY_WEBHOOK_RETRY_SECONDS = float(os.getenv("FALL_NOTIFY_RETRY_SECONDS", "10"
 NOTIFY_BATCH_SIZE = int(os.getenv("FALL_NOTIFY_BATCH_SIZE", "20"))
 SCHEDULER_INTERVAL_SECONDS = float(os.getenv("FALL_SCHEDULER_INTERVAL_SECONDS", "2"))
 SCHEDULER_ENABLED = os.getenv("FALL_SCHEDULER_ENABLED", "1").strip().lower() not in {"0", "false", "no"}
+
+# 前端摄像头启停：由后端工作进程管理检测子进程，属于本机单机原型能力。
+DETECTION_CONTROL_ENABLED = os.getenv("FALL_DETECTION_CONTROL_ENABLED", "1").strip().lower() not in {
+    "0",
+    "false",
+    "no",
+}
+DETECTION_API_URL = os.getenv("FALL_DETECTION_API_URL", "http://127.0.0.1:8010").rstrip("/")
+DETECTION_WORKER_TOKEN_MINUTES = int(os.getenv("FALL_DETECTION_TOKEN_MINUTES", "1440"))
+DETECTION_STOP_TIMEOUT_SECONDS = float(os.getenv("FALL_DETECTION_STOP_TIMEOUT_SECONDS", "15"))
+DETECTION_WORKER_HEARTBEAT_SECONDS = float(os.getenv("FALL_DETECTION_HEARTBEAT_SECONDS", "5"))
+DETECTION_WORKER_STRIDE = int(os.getenv("FALL_DETECTION_STRIDE", "3"))
+DETECTION_WORKER_CROP = os.getenv("FALL_DETECTION_CROP", "full")
+DETECTION_NO_SNAPSHOT = os.getenv("FALL_DETECTION_NO_SNAPSHOT", "0").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+}

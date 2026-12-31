@@ -59,15 +59,17 @@ def authenticate_user(db: Session, username: str, password: str) -> User:
     return user
 
 
-def create_access_token(user: User) -> str:
-    """签发带用户 ID、用户名、角色的 JWT。"""
+def create_access_token(user: User, *, expire_minutes: int | None = None) -> str:
+    """签发带用户 ID、用户名、角色的 JWT；可为后台检测进程签发较长有效期令牌。"""
     now = datetime.now(timezone.utc)
     payload = {
         "sub": str(user.id),
         "username": user.username,
         "role": user.role,
         "iat": now,
-        "exp": now + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES),
+        "exp": now + timedelta(
+            minutes=ACCESS_TOKEN_EXPIRE_MINUTES if expire_minutes is None else expire_minutes
+        ),
     }
     return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
 

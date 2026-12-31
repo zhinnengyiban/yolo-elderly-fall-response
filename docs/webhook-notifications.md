@@ -139,14 +139,14 @@ GET /api/v1/notifications?status=SENT
 
 ## 6. 验证结果
 
-- 后端接口测试：**16 项通过**，其中通知相关：
+- 后端接口测试：**20 项通过**，其中通知相关：
   - 配置 Webhook 后，主动呼救生成一条 `PENDING` 通知；
   - 处理发件箱后，本地 HTTP 接收器收到 `ALERT_CREATED` JSON，状态变为 `SENT`；
   - 告警升级后生成第二条 `ALERT_ESCALATED` 通知，载荷等级变为 `COMMUNITY`；
   - 第一次返回 HTTP 500 时进入退避重试，第二次返回 200 后成功，尝试次数为 2；
   - 失败和成功都写入 `WEBHOOK` 告警日志；
   - 家属账号不能查询通知。
-- 规则、流式跟踪与工作进程配置测试：**27 项通过**。
+- 规则、流式跟踪与工作进程配置测试：**28 项通过**。
 - 真实 HTTP 端到端验证（临时数据库 + 本地接收器，调度间隔 0.5 秒）：
   - 创建事件并提交 `HELP` 后，接收器打印 `ALERT_CREATED`，包含 `alert_id=1`、`event_id=1`、`elder_id=1`、老人姓名、事件状态和中文提示；
   - 管理员将告警升级社区后，接收器收到 `ALERT_ESCALATED`，`alert_level=COMMUNITY`、`alert_status=ESCALATED`；

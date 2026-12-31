@@ -31,6 +31,7 @@
 | [真实摄像头短时实测记录](docs/real-camera-test.md) | 本机 Integrated Camera 采集、推理、会话心跳和状态切换实测 |
 | [摄像头点位、监护关系与数据级权限](docs/cameras-and-permissions.md) | 摄像头档案、老人-家属绑定、角色数据范围与管理接口 |
 | [检测会话、心跳与异常状态恢复](docs/detection-sessions.md) | 检测会话生命周期、心跳、超时恢复、工作进程指标与接口 |
+| [前端控制摄像头检测的启动与停止](docs/frontend-camera-control.md) | 管理员页面启停摄像头、子进程管理、状态判断与真实联调 |
 | [本地 Webhook 告警通知](docs/webhook-notifications.md) | 通知发件箱、Webhook 投递、失败重试、本地接收器与验证 |
 | [账号、老人档案与紧急联系人管理](docs/profile-management.md) | 管理员创建/停用账号、老人建档、联系人配置及数据范围衔接 |
 | [本地操作界面与登录鉴权](docs/local-ui-auth.md) | JWT 登录、角色权限、单页界面功能与运行验证 |

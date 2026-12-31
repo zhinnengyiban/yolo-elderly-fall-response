@@ -42,6 +42,8 @@ uv pip install --python .venv\Scripts\python.exe `
 
 管理员登录后可在顶部“档案管理”页的“摄像头与监护”和“账号与老人”两个子页维护摄像头、监护关系、账号、老人档案和紧急联系人；家属和社区账号不显示该页。
 
+“摄像头与监护”列表中的“启动检测 / 停止检测”会由后端管理检测工作进程，不需要在终端手动运行；需要重启后端才能加载这项新功能。如果后端改用非 8010 端口，启动前先设置 `FALL_DETECTION_API_URL`。详见 [前端控制摄像头检测的启动与停止](../docs/frontend-camera-control.md)。
+
 > 当前已有登录、JWT 角色鉴权、家属按监护关系的数据范围和基础账号/老人/联系人接口，但仍只适合本机演示；正式部署必须设置 `FALL_JWT_SECRET` 并启用 HTTPS。社区辖区范围、登录安全增强和真实通知渠道尚未实现。
 
 ## 测试
@@ -74,6 +76,8 @@ GET  /api/v1/dashboard/summary          统计看板
 GET    /api/v1/cameras                         按可访问老人列出摄像头
 POST   /api/v1/cameras                         管理员新建摄像头点位
 PATCH  /api/v1/cameras/{id}                    管理员修改摄像头
+POST   /api/v1/cameras/{id}/detection/start    管理员启动摄像头检测（后端子进程）
+POST   /api/v1/cameras/{id}/detection/stop     管理员停止摄像头检测
 GET    /api/v1/users                           管理员查看账号列表
 GET    /api/v1/elders/{id}/guardians           管理员查看监护关系
 POST   /api/v1/elders/{id}/guardians           管理员新增或更新监护关系

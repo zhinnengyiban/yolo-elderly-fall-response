@@ -114,6 +114,10 @@ class CameraOut(BaseModel):
     status: str
     created_at: datetime
     updated_at: datetime
+    # 仅管理员响应返回：后端检测子进程的实时状态，不来自 cameras 表。
+    detection_state: str | None = None
+    detection_error: str | None = None
+    detection_session_id: int | None = None
 
 
 class DetectionSessionCreate(BaseModel):

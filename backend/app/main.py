@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.config import SCHEDULER_ENABLED, SCHEDULER_INTERVAL_SECONDS
 from app.database import get_db, init_db
-from app.models import FallEvent, User, WorkOrder
+from app.models import Camera, FallEvent, User, WorkOrder
 from app.schemas import (
     AcknowledgeResult,
     AlertOut,
@@ -64,6 +64,12 @@ from app.services.common import (
 )
 from app.services.contacts import create_contact, list_contacts, update_contact
 from app.services.dashboard import dashboard_summary
+from app.services.detection_control import (
+    detection_runtime,
+    shutdown_detection_processes,
+    start_detection,
+    stop_detection,
+)
 from app.services.detection_sessions import (
     create_session,
     heartbeat_session,
@@ -104,6 +110,7 @@ async def lifespan(app: FastAPI):
             scheduler_task.cancel()
             with suppress(asyncio.CancelledError):
                 await scheduler_task
+        shutdown_detection_processes()
 
 
 app = FastAPI(
@@ -149,11 +156,17 @@ def require_roles(*roles: str):
     return dependency
 
 
-def camera_out(camera, current_user: User) -> CameraOut:
-    """非管理员响应中隐藏视频源地址，避免泄露 RTSP 账号口令。"""
+def camera_out(camera, current_user: User, db: Session | None = None) -> CameraOut:
+    """非管理员响应中隐藏视频源地址；管理员响应附带后端检测进程状态。"""
     data = CameraOut.model_validate(camera)
     if current_user.role != "ADMIN":
         data.stream_url = None
+        return data
+    if db is not None:
+        runtime = detection_runtime(db, camera)
+        data.detection_state = str(runtime["state"])
+        data.detection_error = runtime["error"]  # type: ignore[assignment]
+        data.detection_session_id = runtime["session_id"]  # type: ignore[assignment]
     return data
 
 
@@ -251,7 +264,7 @@ def list_cameras_api(
     db: Session = Depends(get_db),
 ) -> list[CameraOut]:
     cameras = list_cameras(db, current_user, elder_id=elder_id)
-    return [camera_out(camera, current_user) for camera in cameras]
+    return [camera_out(camera, current_user, db) for camera in cameras]
 
 
 @app.post("/api/v1/cameras", response_model=CameraOut, status_code=201)
@@ -260,7 +273,7 @@ def create_camera_api(
     current_user: User = Depends(require_roles("ADMIN")),
     db: Session = Depends(get_db),
 ) -> CameraOut:
-    return camera_out(create_camera(db, payload, current_user.id), current_user)
+    return camera_out(create_camera(db, payload, current_user.id), current_user, db)
 
 
 @app.patch("/api/v1/cameras/{camera_id}", response_model=CameraOut)
@@ -270,7 +283,37 @@ def update_camera_api(
     current_user: User = Depends(require_roles("ADMIN")),
     db: Session = Depends(get_db),
 ) -> CameraOut:
-    return camera_out(update_camera(db, camera_id, payload, current_user.id), current_user)
+    return camera_out(update_camera(db, camera_id, payload, current_user.id), current_user, db)
+
+
+@app.post(
+    "/api/v1/cameras/{camera_id}/detection/start",
+    response_model=CameraOut,
+    status_code=202,
+)
+def start_camera_detection_api(
+    camera_id: int,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db),
+) -> CameraOut:
+    camera = start_detection(db, camera_id, current_user)
+    return camera_out(camera, current_user, db)
+
+
+@app.post("/api/v1/cameras/{camera_id}/detection/stop", response_model=CameraOut)
+def stop_camera_detection_api(
+    camera_id: int,
+    current_user: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db),
+) -> CameraOut:
+    user_id = current_user.id
+    stop_detection(db, camera_id, current_user)
+    db.rollback()
+    camera = db.get(Camera, camera_id)
+    actor = db.get(User, user_id)
+    if camera is None or actor is None:
+        raise ServiceError("摄像头或当前账号不存在", 404, "CAMERA_NOT_FOUND")
+    return camera_out(camera, actor, db)
 
 
 @app.get("/api/v1/detection-sessions", response_model=list[DetectionSessionOut])

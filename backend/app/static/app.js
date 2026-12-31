@@ -8,6 +8,7 @@ const state = {
   guardians: [],
   contacts: [],
   editingCameraId: null,
+  cameraActionId: null,
   editingUserId: null,
   editingElderId: null,
   editingContactId: null,
@@ -50,6 +51,15 @@ const VOICE_TEXT = {
 const ROLE_TEXT = { ADMIN: "管理员", FAMILY: "家属", COMMUNITY: "社区人员" };
 const ALERT_LEVEL = { FAMILY: "家属", COMMUNITY: "社区" };
 const CAMERA_STATUS_TEXT = { ONLINE: "在线", OFFLINE: "离线", DISABLED: "已停用" };
+const CAMERA_DETECTION_TEXT = {
+  STARTING: "启动中",
+  RUNNING: "检测中",
+  STOPPING: "停止中",
+  STOPPED: "已停止",
+  FAILED: "启动失败",
+  EXTERNAL: "外部进程运行",
+  DISABLED: "已停用",
+};
 const ROOM_TEXT = { LIVING_ROOM: "客厅", BEDROOM: "卧室", OTHER: "其他" };
 const GENDER_TEXT = { MALE: "男", FEMALE: "女", UNKNOWN: "未知" };
 const LIVING_TEXT = { ALONE: "独居", FAMILY: "与家人同住", COMMUNITY: "社区照护" };
@@ -96,6 +106,20 @@ function orderBadge(status) {
 function cameraStatusBadge(status) {
   const kind = status === "ONLINE" ? "good" : status === "DISABLED" ? "danger" : "warn";
   return badge(CAMERA_STATUS_TEXT[status] || status, kind);
+}
+
+function cameraDetectionBadge(state) {
+  const kind =
+    state === "RUNNING"
+      ? "good"
+      : state === "FAILED" || state === "DISABLED"
+        ? "danger"
+        : state === "EXTERNAL"
+          ? "blue"
+          : state === "STARTING" || state === "STOPPING"
+            ? "warn"
+            : "";
+  return badge(CAMERA_DETECTION_TEXT[state] || state || "未控制", kind);
 }
 
 function showToast(message, kind = "") {
@@ -165,6 +189,7 @@ function clearSession() {
   state.guardians = [];
   state.contacts = [];
   state.editingCameraId = null;
+  state.cameraActionId = null;
   state.editingUserId = null;
   state.editingElderId = null;
   state.editingContactId = null;
@@ -201,7 +226,17 @@ async function showApp() {
   showManageSection("devices");
   if (state.refreshTimer) clearInterval(state.refreshTimer);
   state.refreshTimer = setInterval(() => {
-    if (state.token) refreshAll().catch(() => {});
+    if (!state.token) return;
+    refreshAll().catch(() => {});
+    if (
+      state.user &&
+      state.user.role === "ADMIN" &&
+      !$("manage-view").classList.contains("hidden") &&
+      state.manageSection === "devices" &&
+      state.cameraActionId == null
+    ) {
+      refreshCameraList().catch(() => {});
+    }
   }, 5000);
 }
 
@@ -261,6 +296,12 @@ async function loadManageData() {
   await Promise.all([loadGuardians(), loadContacts()]);
 }
 
+async function refreshCameraList() {
+  if (!state.user || state.user.role !== "ADMIN") return;
+  state.cameras = await apiJson("/api/v1/cameras");
+  renderCameraList();
+}
+
 async function loadGuardians() {
   const elderId = Number($("guardian-elder").value);
   if (!elderId) {
@@ -306,15 +347,37 @@ function renderCameraList() {
   }
   const elderMap = Object.fromEntries(state.elders.map((elder) => [elder.id, elder.name]));
   list.innerHTML = state.cameras
-    .map(
-      (camera) => `<div class="manage-item">
+    .map((camera) => {
+      const detectionState = camera.detection_state || "";
+      const pending = state.cameraActionId === camera.id;
+      let actions = "";
+      if (pending) {
+        actions = `<button class="action-btn" type="button" disabled>处理中…</button>`;
+      } else if (detectionState === "RUNNING" || detectionState === "STARTING") {
+        actions = `<button class="action-btn danger" type="button" data-action="stop-camera-detection" data-camera-id="${camera.id}">停止检测</button>`;
+      } else if (detectionState === "STOPPING") {
+        actions = `<button class="action-btn" type="button" disabled>停止中…</button>`;
+      } else if (detectionState === "EXTERNAL") {
+        actions = `<span class="muted">终端进程</span>`;
+      } else if (detectionState && detectionState !== "DISABLED") {
+        actions = `<button class="action-btn primary" type="button" data-action="start-camera-detection" data-camera-id="${camera.id}">启动检测</button>`;
+      }
+      actions += `<button class="action-btn" type="button" data-action="edit-camera" data-camera-id="${camera.id}" ${pending ? "disabled" : ""}>编辑</button>`;
+      const errorNote =
+        detectionState === "FAILED" && camera.detection_error
+          ? `<div class="manage-error">${escapeHtml(camera.detection_error)}</div>`
+          : "";
+      const externalNote =
+        detectionState === "EXTERNAL" ? " · 由终端工作进程启动，需在终端停止" : "";
+      return `<div class="manage-item">
         <div>
-          <div><strong>${escapeHtml(camera.name)}</strong> ${cameraStatusBadge(camera.status)}</div>
-          <div class="manage-meta">${escapeHtml(elderMap[camera.elder_id] || `老人 #${camera.elder_id}`)} · ${escapeHtml(ROOM_TEXT[camera.room_type] || "未指定房间")} · 视频源：${camera.stream_url ? "已配置" : "未配置"}${camera.privacy_masked ? " · 隐私遮挡开启" : ""}</div>
+          <div><strong>${escapeHtml(camera.name)}</strong> ${cameraStatusBadge(camera.status)} ${detectionState && detectionState !== "DISABLED" ? cameraDetectionBadge(detectionState) : ""}</div>
+          <div class="manage-meta">${escapeHtml(elderMap[camera.elder_id] || `老人 #${camera.elder_id}`)} · ${escapeHtml(ROOM_TEXT[camera.room_type] || "未指定房间")} · 视频源：${camera.stream_url ? "已配置" : "未配置"}${camera.privacy_masked ? " · 隐私遮挡开启" : ""}${camera.detection_session_id ? ` · 检测会话 #${camera.detection_session_id}` : ""}${externalNote}</div>
+          ${errorNote}
         </div>
-        <button class="action-btn" data-action="edit-camera" data-camera-id="${camera.id}">编辑</button>
-      </div>`,
-    )
+        <div class="manage-actions">${actions}</div>
+      </div>`;
+    })
     .join("");
 }
 
@@ -977,9 +1040,31 @@ async function boot() {
     handleCameraSubmit(event).catch((error) => showToast(error.message || "摄像头保存失败", "error"));
   });
   $("camera-cancel").addEventListener("click", resetCameraForm);
-  $("camera-list").addEventListener("click", (event) => {
-    const button = event.target.closest("[data-action='edit-camera']");
-    if (button) startEditCamera(Number(button.dataset.cameraId));
+  $("camera-list").addEventListener("click", async (event) => {
+    const editButton = event.target.closest("[data-action='edit-camera']");
+    if (editButton) {
+      startEditCamera(Number(editButton.dataset.cameraId));
+      return;
+    }
+    const detectionButton = event.target.closest(
+      "[data-action='start-camera-detection'], [data-action='stop-camera-detection']",
+    );
+    if (!detectionButton || state.cameraActionId != null) return;
+    const cameraId = Number(detectionButton.dataset.cameraId);
+    const starting = detectionButton.dataset.action === "start-camera-detection";
+    state.cameraActionId = cameraId;
+    renderCameraList();
+    try {
+      await apiJson(`/api/v1/cameras/${cameraId}/detection/${starting ? "start" : "stop"}`, {
+        method: "POST",
+      });
+      showToast(starting ? "已发送启动命令，正在连接摄像头" : "摄像头检测已停止", "success");
+    } catch (error) {
+      showToast(error.message || (starting ? "启动检测失败" : "停止检测失败"), "error");
+    } finally {
+      state.cameraActionId = null;
+      await refreshCameraList().catch(() => {});
+    }
   });
   $("guardian-elder").addEventListener("change", () => {
     loadGuardians().catch((error) => showToast(error.message, "error"));

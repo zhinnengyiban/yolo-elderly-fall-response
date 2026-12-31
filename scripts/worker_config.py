@@ -75,8 +75,13 @@ def validate_args(args: Namespace) -> int | None:
         print("错误：--duration-seconds 必须是大于 0 的有限数", file=sys.stderr)
         return 2
     if args.api_url is not None:
-        if not args.api_username or not args.api_password:
-            print("错误：提供 --api-url 时必须同时提供 --api-username 和 --api-password", file=sys.stderr)
+        api_token = getattr(args, "api_token", None)
+        if not api_token and (not args.api_username or not args.api_password):
+            print(
+                "错误：提供 --api-url 时必须提供 --api-username 和 --api-password，"
+                "或由环境变量 FALL_DETECTION_API_TOKEN 提供工作进程令牌",
+                file=sys.stderr,
+            )
             return 2
         if not args.api_url.lower().startswith(("http://", "https://")):
             print("错误：--api-url 必须以 http:// 或 https:// 开头", file=sys.stderr)

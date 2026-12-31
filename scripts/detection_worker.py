@@ -233,6 +233,25 @@ def backend_login(client: httpx.Client, args: argparse.Namespace) -> str:
     return str(response.json()["access_token"])
 
 
+def backend_auth_headers(client: httpx.Client, args: argparse.Namespace) -> dict[str, str]:
+    """优先使用后端传入的工作进程令牌，否则仍用账号密码登录。"""
+    token = getattr(args, "api_token", None)
+    if token:
+        return {"Authorization": f"Bearer {token}"}
+    return {"Authorization": f"Bearer {backend_login(client, args)}"}
+
+
+def stop_requested() -> bool:
+    """后端通过停止标记文件通知工作进程优雅退出。"""
+    stop_file = os.getenv("FALL_DETECTION_STOP_FILE")
+    if not stop_file:
+        return False
+    try:
+        return Path(stop_file).exists()
+    except OSError:
+        return False
+
+
 def http_error_detail(exc: httpx.HTTPError) -> str:
     """提取 HTTP 错误响应前 300 字，便于排查参数和权限问题。"""
     response = getattr(exc, "response", None)
@@ -246,10 +265,10 @@ def fetch_camera_profile(args: argparse.Namespace) -> dict[str, Any] | None:
         return None
     try:
         with httpx.Client(base_url=args.api_url.rstrip("/"), timeout=15.0) as client:
-            token = backend_login(client, args)
+            headers = backend_auth_headers(client, args)
             response = client.get(
                 "/api/v1/cameras",
-                headers={"Authorization": f"Bearer {token}"},
+                headers=headers,
             )
             response.raise_for_status()
             cameras = response.json()
@@ -272,11 +291,11 @@ def update_camera_status(args: argparse.Namespace, status: str) -> bool:
         return False
     try:
         with httpx.Client(base_url=args.api_url.rstrip("/"), timeout=15.0) as client:
-            token = backend_login(client, args)
+            headers = backend_auth_headers(client, args)
             response = client.patch(
                 f"/api/v1/cameras/{args.camera_id}",
                 json={"status": status},
-                headers={"Authorization": f"Bearer {token}"},
+                headers=headers,
             )
             response.raise_for_status()
     except httpx.HTTPError as exc:
@@ -299,7 +318,7 @@ def create_detection_session(
         return None
     try:
         with httpx.Client(base_url=args.api_url.rstrip("/"), timeout=15.0) as client:
-            token = backend_login(client, args)
+            headers = backend_auth_headers(client, args)
             response = client.post(
                 "/api/v1/detection-sessions",
                 json={
@@ -307,7 +326,7 @@ def create_detection_session(
                     "source_type": source_type,
                     "source_path": source_path,
                 },
-                headers={"Authorization": f"Bearer {token}"},
+                headers=headers,
             )
             response.raise_for_status()
             return int(response.json()["id"])
@@ -335,11 +354,11 @@ def heartbeat_detection_session(
         payload["avg_inference_ms"] = round(avg_inference_ms, 3)
     try:
         with httpx.Client(base_url=args.api_url.rstrip("/"), timeout=15.0) as client:
-            token = backend_login(client, args)
+            headers = backend_auth_headers(client, args)
             response = client.post(
                 f"/api/v1/detection-sessions/{session_id}/heartbeat",
                 json=payload,
-                headers={"Authorization": f"Bearer {token}"},
+                headers=headers,
             )
             response.raise_for_status()
             return True
@@ -371,11 +390,11 @@ def finish_detection_session(
         payload["error_message"] = error_message[:500]
     try:
         with httpx.Client(base_url=args.api_url.rstrip("/"), timeout=15.0) as client:
-            token = backend_login(client, args)
+            headers = backend_auth_headers(client, args)
             response = client.post(
                 f"/api/v1/detection-sessions/{session_id}/stop",
                 json=payload,
-                headers={"Authorization": f"Bearer {token}"},
+                headers=headers,
             )
             response.raise_for_status()
     except httpx.HTTPError as exc:
@@ -402,11 +421,11 @@ def send_event(
     for attempt in range(1, attempts + 1):
         try:
             with httpx.Client(base_url=base_url, timeout=15.0) as client:
-                token = backend_login(client, args)
+                headers = backend_auth_headers(client, args)
                 response = client.post(
                     "/api/v1/events",
                     json=payload,
-                    headers={"Authorization": f"Bearer {token}"},
+                    headers=headers,
                 )
                 response.raise_for_status()
                 return response.json()
@@ -635,6 +654,9 @@ def run_stream(args: argparse.Namespace, model: Any, device: str) -> int:
                 print(f"检测会话已登记：id={session_id}")
 
         while True:
+            if stop_requested():
+                print("收到停止请求，停止流式检测")
+                break
             if (
                 args.duration_seconds is not None
                 and time.monotonic() - started >= args.duration_seconds
@@ -650,6 +672,8 @@ def run_stream(args: argparse.Namespace, model: Any, device: str) -> int:
                 print(f"流读取失败，{args.reconnect_seconds:g} 秒后重连（第 {reconnects} 次）", file=sys.stderr)
                 capture.release()
                 time.sleep(args.reconnect_seconds)
+                if stop_requested():
+                    break
                 capture = open_capture(source)
                 if not capture.isOpened():
                     print("警告：重连后视频源仍不可用", file=sys.stderr)
@@ -724,6 +748,7 @@ def run_stream(args: argparse.Namespace, model: Any, device: str) -> int:
 
 def main() -> int:
     args = parse_args()
+    args.api_token = os.getenv("FALL_DETECTION_API_TOKEN") or None
     args.evidence_dir = args.evidence_dir.resolve()
     args.camera_profile = None
     problem = validate_args(args)
@@ -742,7 +767,13 @@ def main() -> int:
             file=sys.stderr,
         )
         return 2
+    if args.video is None and stop_requested():
+        print("收到停止请求，未启动流式检测")
+        return 0
     model, device = load_model(args)
+    if args.video is None and stop_requested():
+        print("收到停止请求，未启动流式检测")
+        return 0
     if args.video is not None:
         return run_offline(args, model, device)
     return run_stream(args, model, device)
