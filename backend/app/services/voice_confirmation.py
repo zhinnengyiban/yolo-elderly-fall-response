@@ -193,9 +193,15 @@ def run_voice_dialog(audio_path: str | None = None) -> VoiceDialogResult:
         )
 
 
-def confirm_event_by_voice(db: Session, event_id: int, actor_id: int) -> VoiceConfirmationOutcome:
-    """播报语音询问、识别回答，并在识别到固定短语后提交语音确认结果。"""
-    require_actor(db, actor_id, {"ADMIN"})
+def voice_dialog_busy() -> bool:
+    """当前是否已有一次语音对话占用扬声器和麦克风。"""
+    return _voice_lock.locked()
+
+
+def _confirm_event_by_voice_core(
+    db: Session, event_id: int
+) -> VoiceConfirmationOutcome:
+    """语音确认内部核心流程；调用前已完成权限或系统来源判定。"""
     if sys.platform != "win32":
         raise ServiceError("语音确认目前仅支持 Windows 本机", 503, "VOICE_ENGINE_UNAVAILABLE")
     if not _voice_lock.acquire(blocking=False):
@@ -242,3 +248,14 @@ def confirm_event_by_voice(db: Session, event_id: int, actor_id: int) -> VoiceCo
         )
     finally:
         _voice_lock.release()
+
+
+def confirm_event_by_voice(db: Session, event_id: int, actor_id: int) -> VoiceConfirmationOutcome:
+    """管理员手动触发：播报语音询问、识别回答并提交固定短语结果。"""
+    require_actor(db, actor_id, {"ADMIN"})
+    return _confirm_event_by_voice_core(db, event_id)
+
+
+def auto_confirm_event_by_voice(db: Session, event_id: int) -> VoiceConfirmationOutcome:
+    """跌倒事件创建后由后台任务自动触发，不依赖管理员在线或点击。"""
+    return _confirm_event_by_voice_core(db, event_id)

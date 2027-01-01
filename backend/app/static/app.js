@@ -18,6 +18,12 @@ const state = {
   selectedEventId: null,
   currentDetail: null,
   refreshTimer: null,
+  refreshPromise: null,
+  refreshQueued: false,
+  versionCheckPromise: null,
+  updateVersion: null,
+  eventsLoaded: false,
+  eventPollTimer: null,
   previewTimer: null,
   snapshotUrl: null,
 };
@@ -75,6 +81,7 @@ const previewRuntime = {
   cameraId: null,
   hasFrame: false,
   misses: 0,
+  interrupted: false,
 };
 
 function escapeHtml(value) {
@@ -192,6 +199,11 @@ function showLogin(message = "") {
     clearInterval(state.previewTimer);
     state.previewTimer = null;
   }
+  if (state.eventPollTimer) {
+    clearInterval(state.eventPollTimer);
+    state.eventPollTimer = null;
+  }
+  state.versionCheckPromise = null;
   cancelPreviewRequest();
 }
 
@@ -213,8 +225,13 @@ function clearSession() {
   state.manageSection = "devices";
   state.currentDetail = null;
   state.selectedEventId = null;
+  state.updateVersion = null;
+  state.eventsLoaded = false;
+  state.refreshQueued = false;
+  state.versionCheckPromise = null;
   cancelPreviewRequest();
   previewRuntime.cameraId = null;
+  previewRuntime.interrupted = false;
   resetPreviewSurface();
   sessionStorage.removeItem("fall_token");
   sessionStorage.removeItem("fall_user");
@@ -265,6 +282,10 @@ async function showApp() {
       refreshLivePreview().catch(() => {});
     }, 250);
   }
+  if (state.eventPollTimer) clearInterval(state.eventPollTimer);
+  state.eventPollTimer = setInterval(() => {
+    if (state.token) pollEventChanges().catch(() => {});
+  }, 1000);
 }
 
 async function loadElders() {
@@ -367,6 +388,15 @@ function resetPreviewSurface(message = "请先启动摄像头检测，再查看�
   setPreviewIdle(message, status);
 }
 
+function markPreviewInterrupted(camera, detectionText) {
+  const first = !previewRuntime.interrupted;
+  previewRuntime.interrupted = true;
+  resetPreviewSurface("实时画面中断，正在重连…", `${camera.name} · 画面中断`);
+  if (first) {
+    showToast("摄像头实时画面中断，正在尝试重连", "error");
+  }
+}
+
 function previewIdleMessage(camera) {
   if (camera.detection_state === "EXTERNAL") {
     return "该检测由终端中的工作进程启动，页面暂不提供实时画面。";
@@ -422,6 +452,7 @@ async function refreshLivePreview() {
     cancelPreviewRequest();
     if (previewRuntime.cameraId !== null || previewRuntime.hasFrame) {
       previewRuntime.cameraId = null;
+      previewRuntime.interrupted = false;
       resetPreviewSurface("暂无摄像头", "等待检测画面");
     } else {
       setPreviewIdle("暂无摄像头", "等待检测画面");
@@ -434,6 +465,7 @@ async function refreshLivePreview() {
     cancelPreviewRequest();
     if (previewRuntime.cameraId !== camera.id || previewRuntime.hasFrame) {
       previewRuntime.cameraId = camera.id;
+      previewRuntime.interrupted = false;
       resetPreviewSurface(previewIdleMessage(camera), `${camera.name} · ${detectionText}`);
     } else {
       setPreviewIdle(previewIdleMessage(camera), `${camera.name} · ${detectionText}`);
@@ -444,11 +476,15 @@ async function refreshLivePreview() {
     cancelPreviewRequest();
     previewRuntime.cameraId = camera.id;
     previewRuntime.hasFrame = false;
+    previewRuntime.interrupted = false;
     resetPreviewSurface("正在等待实时画面…", `${camera.name} · ${detectionText}`);
   }
   if (previewRuntime.loading) return;
   if (!previewRuntime.hasFrame) {
-    setPreviewIdle("正在等待实时画面…", `${camera.name} · ${detectionText}`);
+    const waitingText = previewRuntime.interrupted
+      ? "实时画面中断，正在重连…"
+      : "正在等待实时画面…";
+    setPreviewIdle(waitingText, `${camera.name} · ${previewRuntime.interrupted ? "画面中断" : detectionText}`);
   }
   previewRuntime.loading = true;
   const controller = new AbortController();
@@ -467,7 +503,7 @@ async function refreshLivePreview() {
     if (!response.ok) {
       previewRuntime.misses += 1;
       if (previewRuntime.misses >= 3 && previewRuntime.hasFrame) {
-        resetPreviewSurface("实时画面暂时不可用，正在重试…", `${camera.name} · ${detectionText}`);
+        markPreviewInterrupted(camera, detectionText);
       } else if (statusEl) {
         statusEl.textContent = `${camera.name} · 正在等待实时画面`;
       }
@@ -497,12 +533,13 @@ async function refreshLivePreview() {
     if (live) live.classList.remove("hidden");
     previewRuntime.hasFrame = true;
     previewRuntime.misses = 0;
+    previewRuntime.interrupted = false;
     if (statusEl) statusEl.textContent = `实时画面 · ${camera.name} · ${detectionText}`;
   } catch (error) {
     if (error.name !== "AbortError") {
       previewRuntime.misses += 1;
       if (previewRuntime.misses >= 3 && previewRuntime.hasFrame) {
-        resetPreviewSurface("实时画面暂时不可用，正在重试…", `${camera.name} · ${detectionText}`);
+        markPreviewInterrupted(camera, detectionText);
       }
     }
   } finally {
@@ -923,19 +960,70 @@ async function handleContactSubmit(event) {
 }
 
 async function refreshAll() {
+  if (state.refreshPromise) {
+    state.refreshQueued = true;
+    return state.refreshPromise;
+  }
+  state.refreshPromise = (async () => {
+    try {
+      do {
+        state.refreshQueued = false;
+        await refreshAllOnce();
+      } while (state.refreshQueued);
+    } finally {
+      state.refreshPromise = null;
+    }
+  })();
+  return state.refreshPromise;
+}
+
+async function refreshAllOnce() {
+  let versionInfo = null;
+  try {
+    versionInfo = await apiJson("/api/v1/updates/version");
+  } catch (_) {
+    /* 版本号读取失败时仍刷新页面数据 */
+  }
   const [summary, events] = await Promise.all([
     apiJson("/api/v1/dashboard/summary"),
     apiJson("/api/v1/events?limit=200"),
   ]);
+  const previousIds = new Set(state.events.map((event) => event.id));
+  const newEvents = events.filter((event) => !previousIds.has(event.id));
   state.events = events;
+  if (versionInfo) state.updateVersion = versionInfo.version;
   renderDashboard(summary);
   renderEventList();
+  if (state.eventsLoaded) {
+    const detectedEvent = newEvents.find((event) => event.rule_version !== "ui-demo");
+    if (detectedEvent) {
+      showToast(`检测到新的疑似跌倒事件 #${detectedEvent.id}，请立即查看`, "error");
+    }
+  }
+  state.eventsLoaded = true;
   if (state.selectedEventId != null && events.some((item) => item.id === state.selectedEventId)) {
     await loadDetail(state.selectedEventId);
   } else if (state.selectedEventId != null) {
     state.selectedEventId = null;
     state.currentDetail = null;
     renderEmptyDetail();
+  }
+}
+
+async function pollEventChanges() {
+  if (!state.token || !state.user) return;
+  if (state.refreshPromise || state.versionCheckPromise) return;
+  state.versionCheckPromise = apiJson("/api/v1/updates/version");
+  let version;
+  try {
+    version = (await state.versionCheckPromise).version;
+  } catch (_) {
+    return;
+  } finally {
+    state.versionCheckPromise = null;
+  }
+  if (state.updateVersion === null || version !== state.updateVersion) {
+    await refreshAll();
   }
 }
 
@@ -1023,7 +1111,7 @@ function renderVoiceSection(detail) {
         : "";
   const voiceHint =
     detail.status === "AWAITING_RESPONSE" && admin
-      ? `<p class="muted voice-hint">点击“开始语音确认”后，电脑会播报语音询问；请对着麦克风回答“救命”或“我没事”。识别成功会自动提交，也可以使用下方按钮。</p>`
+      ? `<p class="muted voice-hint">事件创建后，电脑会自动播报语音询问并聆听；请对着麦克风回答“救命”或“我没事”。如果没听清，可以点击“开始语音确认”重试，也可以使用下方按钮。</p>`
       : "";
   return `<section class="detail-section">
     <h3>语音确认</h3>
@@ -1332,6 +1420,7 @@ async function boot() {
     cancelPreviewRequest();
     previewRuntime.cameraId = null;
     previewRuntime.hasFrame = false;
+    previewRuntime.interrupted = false;
     resetPreviewSurface("正在等待实时画面…", "等待检测画面");
     refreshLivePreview().catch(() => {});
   });

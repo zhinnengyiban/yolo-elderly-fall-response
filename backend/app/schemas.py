@@ -364,3 +364,7 @@ class DashboardOut(BaseModel):
     work_orders_by_status: dict[str, int]
     average_ack_seconds: float | None
     average_complete_seconds: float | None
+
+
+class UpdateVersionOut(BaseModel):
+    version: str

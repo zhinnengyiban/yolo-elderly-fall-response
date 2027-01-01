@@ -529,6 +529,11 @@ class LivePreviewUploader:
                 print(f"警告：实时画面上传失败：{exc}", file=sys.stderr)
                 self.last_warning = time.monotonic()
 
+    def should_send(self) -> bool:
+        if not self.enabled or self.client is None:
+            return False
+        return time.monotonic() - self.last_sent >= self.interval
+
     def close(self) -> None:
         if self.client is not None:
             self.client.close()
@@ -747,7 +752,6 @@ def run_stream(args: argparse.Namespace, model: Any, device: str) -> int:
                     print("警告：重连后视频源仍不可用", file=sys.stderr)
                 continue
 
-            preview.maybe_send(frame)
             if frame_index % args.stride == 0:
                 if tracker is None:
                     tracker = StreamAlarmTracker(
@@ -760,6 +764,8 @@ def run_stream(args: argparse.Namespace, model: Any, device: str) -> int:
                 result = model.predict(cropped, conf=args.conf, verbose=False, device=device)[0]
                 inference_ms_total += (time.monotonic() - inference_started) * 1000.0
                 detections = detection_rows(result)
+                if preview.should_send():
+                    preview.maybe_send(result.plot())
                 if detections:
                     detected_frames += 1
                 time_s = time.monotonic() - started if live else frame_index / fps

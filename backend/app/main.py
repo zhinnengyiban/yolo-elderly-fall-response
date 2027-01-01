@@ -14,7 +14,12 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.config import SCHEDULER_ENABLED, SCHEDULER_INTERVAL_SECONDS
+from app.config import (
+    AUTO_VOICE_ENABLED,
+    AUTO_VOICE_POLL_SECONDS,
+    SCHEDULER_ENABLED,
+    SCHEDULER_INTERVAL_SECONDS,
+)
 from app.database import get_db, init_db
 from app.models import Camera, FallEvent, User, WorkOrder
 from app.schemas import (
@@ -44,6 +49,7 @@ from app.schemas import (
     ReviewIn,
     ReviewOut,
     TokenOut,
+    UpdateVersionOut,
     UserCreate,
     UserOut,
     UserUpdate,
@@ -56,6 +62,7 @@ from app.schemas import (
 )
 from app.services.alerts import acknowledge_alert, escalate_alert, escalate_overdue
 from app.services.auth import authenticate_user, create_access_token, decode_access_token
+from app.services.auto_voice import auto_voice_loop
 from app.services.cameras import create_camera, list_cameras, update_camera
 from app.services.common import (
     ServiceError,
@@ -86,6 +93,7 @@ from app.services.guardians import add_guardian, list_guardians, remove_guardian
 from app.services.notifications import list_notifications
 from app.services.reviews import review_event
 from app.services.scheduler import scheduler_loop
+from app.services.updates import event_page_update_version
 from app.services.users import create_user, list_users, update_user
 from app.services.voice_confirmation import confirm_event_by_voice
 from app.services.work_orders import (
@@ -95,6 +103,7 @@ from app.services.work_orders import (
     complete_order,
     start_order,
 )
+from app.timeutils import utcnow
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -106,8 +115,13 @@ bearer_scheme = HTTPBearer(auto_error=False)
 async def lifespan(app: FastAPI):
     init_db()
     scheduler_task: asyncio.Task | None = None
+    auto_voice_task: asyncio.Task | None = None
     if SCHEDULER_ENABLED:
         scheduler_task = asyncio.create_task(scheduler_loop(SCHEDULER_INTERVAL_SECONDS))
+    if AUTO_VOICE_ENABLED:
+        auto_voice_task = asyncio.create_task(
+            auto_voice_loop(AUTO_VOICE_POLL_SECONDS, utcnow())
+        )
     try:
         yield
     finally:
@@ -115,6 +129,10 @@ async def lifespan(app: FastAPI):
             scheduler_task.cancel()
             with suppress(asyncio.CancelledError):
                 await scheduler_task
+        if auto_voice_task is not None:
+            auto_voice_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await auto_voice_task
         shutdown_detection_processes()
 
 
@@ -731,3 +749,13 @@ def dashboard_summary_api(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     return dashboard_summary(db, elder_ids=accessible_elder_ids(db, current_user))
+
+
+@app.get("/api/v1/updates/version", response_model=UpdateVersionOut)
+def update_version_api(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> UpdateVersionOut:
+    return UpdateVersionOut(
+        version=event_page_update_version(db, accessible_elder_ids(db, current_user))
+    )

@@ -42,7 +42,7 @@ uv pip install --python .venv\Scripts\python.exe `
 
 管理员登录后可在顶部“档案管理”页的“摄像头与监护”和“账号与老人”两个子页维护摄像头、监护关系、账号、老人档案和紧急联系人；家属和社区账号不显示该页。
 
-“摄像头与监护”列表中的“启动检测 / 停止检测”会由后端管理检测工作进程，不需要在终端手动运行；列表顶部会显示该进程上传的实时画面。事件详情中的“开始语音确认”会使用本机 Windows 中文语音播放询问、采集麦克风并自动提交回答。这两项都需要重启后端才能加载；如果后端改用非 8010 端口，启动前先设置 `FALL_DETECTION_API_URL`。详见 [前端控制摄像头检测的启动与停止](../docs/frontend-camera-control.md) 和 [实时摄像头画面与本机语音确认](../docs/live-preview-and-voice.md)。
+“摄像头与监护”列表中的“启动检测 / 停止检测”会由后端管理检测工作进程，不需要在终端手动运行；列表顶部会显示该进程上传并叠加检测框/关键点的实时画面。事件创建后，后台会用本机 Windows 中文语音自动询问、采集麦克风并提交回答，管理员也可在事件详情点击“开始语音确认”重试。这些功能需要重启后端才能加载；如果后端改用非 8010 端口，启动前先设置 `FALL_DETECTION_API_URL`。详见 [前端控制摄像头检测的启动与停止](../docs/frontend-camera-control.md) 和 [实时摄像头画面与本机语音确认](../docs/live-preview-and-voice.md)。
 
 > 当前已有登录、JWT 角色鉴权、家属按监护关系的数据范围和基础账号/老人/联系人接口，但仍只适合本机演示；正式部署必须设置 `FALL_JWT_SECRET` 并启用 HTTPS。社区辖区范围、登录安全增强和真实通知渠道尚未实现。
 
@@ -67,6 +67,7 @@ POST /api/v1/work-orders/{id}/start     开始处置
 POST /api/v1/work-orders/{id}/complete  完成处置，事件/告警自动关闭
 POST /api/v1/events/{id}/review         人工复核 TRUE_FALL/FALSE_ALARM
 GET  /api/v1/dashboard/summary          统计看板
+GET  /api/v1/updates/version            事件页轻量版本摘要（供前端快速告警）
 ```
 
 `POST /api/v1/events` 可带可选的 `idempotency_key`（最长 128 字符）：相同键重复提交返回同一事件，用于检测端网络重试去重。
@@ -132,7 +133,9 @@ $env:FALL_NOTIFY_WEBHOOK_URL = "http://127.0.0.1:8765/hook"  # Webhook 地址，
 $env:FALL_NOTIFY_MAX_ATTEMPTS = "3"          # Webhook 最大投递次数
 $env:FALL_SCHEDULER_INTERVAL_SECONDS = "2"   # 扫描间隔秒数
 $env:FALL_SCHEDULER_ENABLED = "1"            # 设为 0 可关闭
-$env:FALL_VOICE_CONFIRMATION_DEADLINE_SECONDS = "30"  # 点击语音确认后的新窗口
+$env:FALL_VOICE_CONFIRMATION_DEADLINE_SECONDS = "30"  # 语音对话后的新窗口（不缩短原截止时间）
+$env:FALL_AUTO_VOICE_ENABLED = "1"           # 事件创建后自动语音询问；设为 0 关闭
+$env:FALL_AUTO_VOICE_POLL_SECONDS = "0.25"   # 自动语音任务扫描间隔
 $env:FALL_DETECTION_PREVIEW_ENABLED = "1"     # 设为 0 关闭实时画面
 $env:FALL_DETECTION_PREVIEW_INTERVAL_SECONDS = "0.2"  # 实时画面上传间隔
 $env:FALL_DETECTION_PREVIEW_TTL_SECONDS = "5" # 画面过期秒数
